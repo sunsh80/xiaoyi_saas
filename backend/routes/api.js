@@ -51,6 +51,7 @@ router.post('/orders', OrderController.create);
 router.get('/orders/:id', OrderController.getById);
 router.get('/orders', OrderController.list);
 router.put('/orders/:id/assign', OrderController.assignOrder);
+router.put('/orders/:id/claim', OrderController.claimOrder);
 router.put('/orders/:id/start', OrderController.startOrder);
 router.put('/orders/:id/complete', OrderController.completeOrder);
 router.put('/orders/:id/cancel', OrderController.cancelOrder);

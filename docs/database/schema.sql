@@ -20,10 +20,11 @@ CREATE TABLE tenants (
 -- 用户表 (Users)
 CREATE TABLE users (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
-    tenant_id BIGINT NOT NULL COMMENT '租户ID',
+    tenant_id BIGINT COMMENT '租户ID；NULL=公共工人池（跨租户接单）',
     username VARCHAR(100) NOT NULL COMMENT '用户名',
     password_hash VARCHAR(255) NOT NULL COMMENT '密码哈希',
     phone VARCHAR(20) NOT NULL COMMENT '手机号',
+    openid VARCHAR(128) COMMENT '微信 openid（SaaS 侧商家转账收款标识；工人入驻/绑定时写入）',
     email VARCHAR(255) COMMENT '邮箱',
     real_name VARCHAR(100) COMMENT '真实姓名',
     avatar_url VARCHAR(500) COMMENT '头像URL',
@@ -35,6 +36,7 @@ CREATE TABLE users (
     INDEX idx_tenant_id (tenant_id),
     INDEX idx_username (username),
     INDEX idx_phone (phone),
+    UNIQUE INDEX uk_openid (openid),
     INDEX idx_role (role)
 );
 
@@ -43,6 +45,11 @@ CREATE TABLE orders (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     tenant_id BIGINT NOT NULL COMMENT '租户ID',
     order_no VARCHAR(50) UNIQUE NOT NULL COMMENT '订单号',
+    -- ThirdPartyOrderCreate 契约必填；Order.create 的 21 列 INSERT 依赖这三列。
+    -- 2026-12-15 正向链路联调实测：缺列会让 POST /api/v1/orders 报 ER_BAD_FIELD_ERROR(1054) → HTTP 500。
+    customer_name VARCHAR(100) COMMENT '客户姓名',
+    phone VARCHAR(20) COMMENT '客户电话',
+    address VARCHAR(500) COMMENT '客户地址',
     title VARCHAR(255) NOT NULL COMMENT '订单标题',
     description TEXT COMMENT '订单描述',
     pickup_address TEXT NOT NULL COMMENT '取货地址',

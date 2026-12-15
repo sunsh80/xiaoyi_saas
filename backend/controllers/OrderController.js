@@ -51,8 +51,13 @@ class OrderController {
       const tenantCode = req.tenantCode;
 
       const order = await Order.findById(id, tenantCode);
-      if (!order || order.tenant_id !== req.currentTenant.id) {
+      // worker 可查看自己抢到的跨租户单；其余角色保持租户隔离。
+      const isWorker = req.user && req.user.role === 'worker';
+      if (!order || (!isWorker && order.tenant_id !== req.currentTenant.id)) {
         return res.status(404).json({ success: false, message: '订单不存在' });
+      }
+      if (isWorker && order.assignee_user_id !== req.user.userId) {
+        return res.status(403).json({ success: false, message: '无权查看此订单' });
       }
 
       res.json({ success: true, data: order });
@@ -119,6 +124,53 @@ class OrderController {
     }
   }
 
+  // 工人抢单：公共工人池（tenant_id=NULL）或劳务公司工人，凭 JWT 身份抢 pending 单。
+  // 现有 assignOrder 只允许平台管理员手动指定；抢单让 worker 自己接单，使资金链与作业链对齐：
+  // 谁抢到 → assignee_user_id → 完单上报 operator.id → SaaS 商家转账给同一人。
+  static async claimOrder(req, res) {
+    try {
+      const { id } = req.params;
+      const tenantCode = req.tenantCode;
+      const user = req.user;
+
+      if (!user || user.role !== 'worker' || !user.userId) {
+        return res.status(403).json({ success: false, message: '只有工人可以抢单' });
+      }
+
+      const order = await Order.findById(id, tenantCode);
+      if (!order) {
+        return res.status(404).json({ success: false, message: '订单不存在' });
+      }
+      if (order.status !== 'pending') {
+        return res.status(409).json({ success: false, message: '订单状态不允许抢单' });
+      }
+      if (order.assignee_user_id) {
+        return res.status(409).json({ success: false, message: '订单已被抢' });
+      }
+
+      // 原子抢单：WHERE 同时带 pending + 未分配，防并发重复抢。
+      const pool = require('../middleware/tenant').getTenantConnection(tenantCode);
+      const [result] = await pool.execute(
+        `UPDATE orders SET status = 'assigned', assignee_user_id = ?
+         WHERE id = ? AND status = 'pending' AND (assignee_user_id IS NULL OR assignee_user_id = 0)`,
+        [user.userId, id]
+      );
+      if (!result.affectedRows) {
+        return res.status(409).json({ success: false, message: '订单已被抢' });
+      }
+
+      const updated = await Order.findById(id, tenantCode);
+      res.json({
+        success: true,
+        message: '抢单成功',
+        data: updated ? updated.toJSON() : { id: Number(id), status: 'assigned' },
+      });
+    } catch (error) {
+      console.error('OrderController.claimOrder error:', error);
+      res.status(500).json({ success: false, message: '服务器内部错误' });
+    }
+  }
+
   // 分配订单
   static async assignOrder(req, res) {
     try {
@@ -176,7 +228,11 @@ class OrderController {
       const tenantCode = req.tenantCode;
 
       const order = await Order.findById(id, tenantCode);
-      if (!order || order.tenant_id !== req.currentTenant.id) {
+      // 工人跨租户抢单（公共工人池 / 劳务公司工人看其他租户的 pending 单），
+      // 不能再以「订单租户 == 当前租户」拦截，否则抢到也开不了工（原 404 根因）。
+      // 改为：worker 只校验自己是接单人；管理员/租户用户保持原租户隔离。
+      const isWorker = req.user && req.user.role === 'worker';
+      if (!order || (!isWorker && order.tenant_id !== req.currentTenant.id)) {
         return res.status(404).json({ success: false, message: '订单不存在' });
       }
 
@@ -203,7 +259,9 @@ class OrderController {
       const tenantCode = req.tenantCode;
 
       const order = await Order.findById(id, tenantCode);
-      if (!order || order.tenant_id !== req.currentTenant.id) {
+      // 同 startOrder：跨租户抢单的 worker 以「自己是接单人」为准，不再用租户相同拦截。
+      const isWorker = req.user && req.user.role === 'worker';
+      if (!order || (!isWorker && order.tenant_id !== req.currentTenant.id)) {
         return res.status(404).json({ success: false, message: '订单不存在' });
       }
 

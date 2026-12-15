@@ -9,6 +9,7 @@ class User {
     this.username = data.username;
     this.password_hash = data.password_hash;
     this.phone = data.phone;
+    this.openid = data.openid || null; // 微信 openid：SaaS 侧商家转账收款标识
     this.email = data.email;
     this.real_name = data.real_name;
     this.avatar_url = data.avatar_url;

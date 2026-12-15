@@ -20,6 +20,22 @@ const axios = require('axios');
 const ThirdPartyPlatform = require('../models/ThirdPartyPlatform');
 const IncomingWebhookLog = require('../models/IncomingWebhookLog');
 
+/**
+ * 取接单工人的 openid（SaaS 商家转账收款标识）。
+ * 容错：users 表未迁移 004 或查不到时不阻断上报，operator.openid 为 null。
+ */
+async function resolveWorkerOpenid(order) {
+  if (!order || !order.assignee_user_id) return null;
+  try {
+    const User = require('../models/User');
+    // 所有租户 pool 指向同一 MySQL 库（tenant.js getTenantConnection），'global' 即可查
+    const worker = await User.findById(order.assignee_user_id, 'global');
+    return worker && worker.openid ? worker.openid : null;
+  } catch {
+    return null;
+  }
+}
+
 const TARGET_URL =
   process.env.XIAOYI_LOADING_REPORT_URL ||
   'https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed';
@@ -63,7 +79,12 @@ class LoadingReportService {
       is_loading: true,
       completed_at: this._beijingNow(),
       evidence_urls: Array.isArray(evidenceUrls) ? evidenceUrls.slice(0, 9) : [],
-      operator: { type: 'xiaoyi_worker', id: order.assignee_user_id || null },
+      operator: {
+        type: 'xiaoyi_worker',
+        id: order.assignee_user_id || null,
+        // SaaS 侧商家转账收款标识；未绑定/未迁移时为 null，不阻断上报
+        openid: await resolveWorkerOpenid(order),
+      },
     };
     const payloadString = JSON.stringify(payload);
     const timestamp = String(Math.floor(Date.now() / 1000));

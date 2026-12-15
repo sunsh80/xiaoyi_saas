@@ -180,6 +180,73 @@ paths:
               schema:
                 $ref: '../components/schemas/common.yaml#/ErrorResponse'
 
+  /orders/{id}/claim:
+    put:
+      summary: 工人抢单
+      description: |
+        工人抢 pending 订单（公共工人池或劳务公司工人）。
+        - 仅 worker 角色可抢；原子更新防并发重复
+        - 抢到后 status: pending → assigned，assignee_user_id 写入抢单工人
+        - 抢单后工人可跨租户 start/complete（原租户相同校验已按接单人放行）
+        - 资金链对齐：谁抢单 → operator.id → SaaS 商家转账给同一人
+      tags:
+        - Orders
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: header
+          name: x-tenant-code
+          required: true
+          schema:
+            type: string
+          description: 租户编码（工人须带所属/作业租户码）
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+          description: 订单ID
+      responses:
+        '200':
+          description: 抢单成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: "抢单成功"
+                  data:
+                    type: object
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
+        '403':
+          description: 非工人角色
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
+        '404':
+          description: 订单不存在
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
+        '409':
+          description: 订单已被抢或状态不允许
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
+
   /orders/{id}/assign:
     put:
       summary: 平台管理员分配订单给工人

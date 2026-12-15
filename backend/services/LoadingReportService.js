@@ -1,0 +1,126 @@
+// backend/services/LoadingReportService.js
+/**
+ * 装卸作业完成上报服务（小蚁 → wuliu-saas）
+ *
+ * 设计来源：装卸协同-OpenAPI-Diff-统筹设计.md（Diff C/E）
+ * 命名权威源：wuliu-saas loading 词根，事件名 loading.completed。
+ *
+ * 纪律：
+ *   - 只上报作业事实，禁止携带/写入订单 status（两套 completed 语义不同）。
+ *   - 签名与小蚁入站 SaasWebhookAdapter.verifySignature 对称：
+ *     HMAC-SHA256(secret, `${timestamp}.${rawBody}`) → sha256=<hex>
+ *   - 幂等键 event_id 确定性生成（order_no + completed），天然去重。
+ *   - 失败重试 3 次指数退避（对齐第三方订单API接入指南的回调策略）。
+ *   - 出站日志落库，失败可见（不静默丢事件）。
+ */
+'use strict';
+
+const crypto = require('crypto');
+const axios = require('axios');
+const ThirdPartyPlatform = require('../models/ThirdPartyPlatform');
+const IncomingWebhookLog = require('../models/IncomingWebhookLog');
+
+const TARGET_URL =
+  process.env.XIAOYI_LOADING_REPORT_URL ||
+  'https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed';
+const RETRY_DELAYS_MS = [1000, 2000, 4000];
+
+function buildSignature(secret, timestamp, payloadString) {
+  return (
+    'sha256=' +
+    crypto
+      .createHmac('sha256', secret)
+      .update(`${timestamp}.${payloadString}`)
+      .digest('hex')
+  );
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+class LoadingReportService {
+  /**
+   * 上报装卸作业完成
+   * @param {object} order - Order 实例
+   * @param {Array<string>} evidenceUrls - 凭证 URL（可选）
+   * @returns {Promise<{ok:boolean, duplicate?:boolean, error?:string}>}
+   */
+  static async reportCompleted(order, evidenceUrls = []) {
+    // 只有第三方订单且需要装卸才上报
+    if (order.source !== 'third_party' || !order.is_loading) {
+      return { ok: true, skipped: true };
+    }
+
+    const platform = await ThirdPartyPlatform.findByCode('saas');
+    if (!platform || !platform.api_secret || platform.status !== 1) {
+      return { ok: false, error: 'SAAS_PLATFORM_NOT_CONFIGURED' };
+    }
+
+    const payload = {
+      event_type: 'loading.completed',
+      third_party_order_no: order.third_party_order_no,
+      is_loading: true,
+      completed_at: this._beijingNow(),
+      evidence_urls: Array.isArray(evidenceUrls) ? evidenceUrls.slice(0, 9) : [],
+      operator: { type: 'xiaoyi_worker', id: order.assignee_user_id || null },
+    };
+    const payloadString = JSON.stringify(payload);
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    const eventId = `${order.order_no}_loading_completed`;
+    const signature = buildSignature(platform.api_secret, timestamp, payloadString);
+
+    let lastError = null;
+    for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
+      try {
+        const res = await axios.post(TARGET_URL, payload, {
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Event-ID': eventId,
+            'X-Signature': signature,
+            'X-Timestamp': timestamp,
+          },
+          timeout: 15000,
+          validateStatus: () => true,
+        });
+        if (res.status === 200 && res.data && res.data.success) {
+          this._log(order, payloadString, 'success', eventId);
+          return { ok: true, duplicate: !!res.data.duplicate };
+        }
+        lastError = `HTTP ${res.status}: ${JSON.stringify(res.data || {}).substring(0, 200)}`;
+      } catch (err) {
+        lastError = err && err.message ? err.message : String(err);
+      }
+      if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
+    }
+
+    this._log(order, payloadString, 'failed', eventId, lastError);
+    return { ok: false, error: lastError };
+  }
+
+  static _beijingNow() {
+    const s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' });
+    return s.replace(' ', 'T') + '+08:00';
+  }
+
+  static async _log(order, rawBody, status, eventId, error) {
+    try {
+      await IncomingWebhookLog.create({
+        platform_code: 'xiaoyi_outbound',
+        event_type: 'loading.completed',
+        event_id: eventId,
+        raw_body: rawBody,
+        mapped_order_id: order.id,
+        external_order_no: order.third_party_order_no,
+        external_new_status: 'loading.completed',
+        processing_status: status,
+        error_message: error || null,
+        signature_valid: 1,
+      });
+    } catch (logErr) {
+      console.error('LoadingReportService._log error:', logErr.message);
+    }
+  }
+}
+
+module.exports = LoadingReportService;

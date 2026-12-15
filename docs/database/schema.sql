@@ -60,6 +60,7 @@ CREATE TABLE orders (
     created_by BIGINT COMMENT '创建人ID',
     source ENUM('app', 'third_party') DEFAULT 'app' COMMENT '订单来源: app-小程序, third_party-第三方',
     third_party_order_no VARCHAR(100) COMMENT '第三方平台订单号',
+    is_loading TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需要装卸服务（命名权威源=wuliu-saas loading词根）',
     callback_url VARCHAR(500) COMMENT '状态回调地址',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

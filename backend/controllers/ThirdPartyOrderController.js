@@ -26,7 +26,8 @@ class ThirdPartyOrderController {
         amount,
         items,
         notes,
-        callback_url
+        callback_url,
+        is_loading
       } = req.body;
 
       const tenantCode = req.tenantCode;
@@ -79,6 +80,7 @@ class ThirdPartyOrderController {
         source: 'third_party',
         third_party_order_no: third_party_order_no || null,
         callback_url: callback_url || platform.callback_url || null,
+        is_loading: is_loading === true || is_loading === 1 ? 1 : 0,
         created_by: null
       };
 

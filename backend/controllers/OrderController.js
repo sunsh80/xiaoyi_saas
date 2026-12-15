@@ -216,9 +216,19 @@ class OrderController {
       }
 
       await Order.update(id, { status: 'completed' }, tenantCode);
+
+      // 装卸上报：第三方来源且 is_loading=true 才上报；fire-and-forget，失败不影响工人完单。
+      // 上报服务内部已落 outgoing 日志（IncomingWebhookLog platform_code=xiaoyi_outbound），可事后补报。
+      if (order.source === 'third_party' && order.is_loading) {
+        const LoadingReportService = require('../services/LoadingReportService');
+        LoadingReportService.reportCompleted(order, []).catch(reportErr => {
+          console.error('OrderController.completeOrder report error:', reportErr.message);
+        });
+      }
+
       res.json({ success: true, message: '订单已完成' });
     } catch (error) {
-      console.error('完成订单失败:', error);
+      console.error('OrderController.completeOrder error:', error);
       res.status(500).json({ success: false, message: '服务器内部错误' });
     }
   }

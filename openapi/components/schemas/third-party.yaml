@@ -81,6 +81,11 @@ ThirdPartyOrderCreate:
       type: string
       description: 状态回调地址
       example: "https://third-party.com/callback/order"
+    is_loading:
+      type: boolean
+      default: false
+      description: 是否需要装卸服务；true 时生成本单搬运作业标记。命名权威源=wuliu-saas（loading 词根），小蚁对齐不自定别名
+      example: true
 
 ThirdPartyOrder:
   type: object
@@ -114,6 +119,10 @@ ThirdPartyOrder:
       type: string
       enum: [pending, assigned, in_progress, completed, cancelled]
       example: "pending"
+    is_loading:
+      type: boolean
+      description: 是否需要装卸服务（与 ThirdPartyOrderCreate 同名字段）
+      example: true
     callback_url:
       type: string
       example: "https://third-party.com/callback/order"

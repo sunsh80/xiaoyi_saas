@@ -77,6 +77,8 @@ class LoadingReportService {
       event_type: 'loading.completed',
       third_party_order_no: order.third_party_order_no,
       is_loading: true,
+      // 站点级：逐点上报表识（OpenAPI StopPoint.id）；订单级装卸无站点时为 null，SaaS 侧兼容。
+      stop_point_id: order.stop_point_id || null,
       completed_at: this._beijingNow(),
       evidence_urls: Array.isArray(evidenceUrls) ? evidenceUrls.slice(0, 9) : [],
       operator: {

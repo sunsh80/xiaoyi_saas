@@ -86,6 +86,10 @@ ThirdPartyOrderCreate:
       default: false
       description: 是否需要装卸服务；true 时生成本单搬运作业标记。命名权威源=wuliu-saas（loading 词根），小蚁对齐不自定别名
       example: true
+    stop_point_id:
+      type: integer
+      description: 站点级装卸的停靠点 ID（对应 wuliu-saas OpenAPI StopPoint.id）。一票多单时每点一张作业单，third_party_order_no 含该 ID 仅作幂等键，跨系统站点语义以此字段为准。无站点（订单级装卸）时可缺省
+      example: 51
 
 ThirdPartyOrder:
   type: object

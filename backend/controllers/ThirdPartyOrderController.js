@@ -3,6 +3,17 @@
 const Order = require('../models/Order');
 const CallbackService = require('../services/CallbackService');
 
+/**
+ * 站点级装卸：把第三方传入的 stop_point_id 归一为 OpenAPI StopPoint.id（正整数）。
+ * 只认正整数/纯数字字符串，脏值与布尔一律 null（订单级装卸无站点，落 null 不阻断）。
+ * 纯函数、无副作用，便于单测。
+ */
+function normalizeStopPointId(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') return null;
+  const n = Number(String(value).trim());
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 class ThirdPartyOrderController {
   /**
    * 第三方创建订单
@@ -27,8 +38,12 @@ class ThirdPartyOrderController {
         items,
         notes,
         callback_url,
-        is_loading
+        is_loading,
+        stop_point_id
       } = req.body;
+
+      // 站点级装卸：幂等键 third_party_order_no 已含站点 ID，跨系统站点语义以本字段为准。
+      const normalizedStopPointId = normalizeStopPointId(stop_point_id);
 
       const tenantCode = req.tenantCode;
       const platform = req.thirdPartyPlatform;
@@ -81,6 +96,7 @@ class ThirdPartyOrderController {
         third_party_order_no: third_party_order_no || null,
         callback_url: callback_url || platform.callback_url || null,
         is_loading: is_loading === true || is_loading === 1 ? 1 : 0,
+        stop_point_id: normalizedStopPointId,
         created_by: null
       };
 
@@ -246,3 +262,4 @@ class ThirdPartyOrderController {
 }
 
 module.exports = ThirdPartyOrderController;
+module.exports.normalizeStopPointId = normalizeStopPointId;

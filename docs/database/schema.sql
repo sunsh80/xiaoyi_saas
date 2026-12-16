@@ -68,6 +68,7 @@ CREATE TABLE orders (
     source ENUM('app', 'third_party') DEFAULT 'app' COMMENT '订单来源: app-小程序, third_party-第三方',
     third_party_order_no VARCHAR(100) COMMENT '第三方平台订单号',
     is_loading TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需要装卸服务（命名权威源=wuliu-saas loading词根）',
+    stop_point_id BIGINT COMMENT '站点级装卸停靠点 ID（对应 SaaS StopPoint.id）；一票多单时每点一单，订单级装卸可 NULL',
     callback_url VARCHAR(500) COMMENT '状态回调地址',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,

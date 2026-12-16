@@ -25,6 +25,7 @@ class Order {
     this.source = data.source || 'app';
     this.third_party_order_no = data.third_party_order_no;
     this.is_loading = data.is_loading || 0;
+    this.stop_point_id = data.stop_point_id || null;
     this.callback_url = data.callback_url;
     this.created_at = data.created_at;
     this.updated_at = data.updated_at;
@@ -94,8 +95,8 @@ class Order {
       const [result] = await connection.execute(
         `INSERT INTO ${this.tableName}
         (tenant_id, order_no, customer_name, phone, address, title, description, pickup_address, delivery_address,
-         pickup_time, delivery_time, distance, weight, volume, amount, status, created_by, source, third_party_order_no, is_loading, callback_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         pickup_time, delivery_time, distance, weight, volume, amount, status, created_by, source, third_party_order_no, is_loading, stop_point_id, callback_url)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderData.tenant_id,
           orderNo,
@@ -117,6 +118,7 @@ class Order {
           orderData.source || 'app',
           orderData.third_party_order_no || null,
           orderData.is_loading || 0,
+          orderData.stop_point_id || null,
           orderData.callback_url || null
         ]
       );
@@ -776,6 +778,7 @@ class Order {
       source: this.source,
       third_party_order_no: this.third_party_order_no,
       is_loading: this.is_loading || 0,
+      stop_point_id: this.stop_point_id || null,
       callback_url: this.callback_url,
       created_at: this.created_at,
       updated_at: this.updated_at

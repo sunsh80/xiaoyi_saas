@@ -13,12 +13,12 @@
  *   - 失败重试 3 次指数退避（对齐第三方订单API接入指南的回调策略）。
  *   - 出站日志落库，失败可见（不静默丢事件）。
  */
-'use strict';
+"use strict";
 
-const crypto = require('crypto');
-const axios = require('axios');
-const ThirdPartyPlatform = require('../models/ThirdPartyPlatform');
-const IncomingWebhookLog = require('../models/IncomingWebhookLog');
+const crypto = require("crypto");
+const axios = require("axios");
+const ThirdPartyPlatform = require("../models/ThirdPartyPlatform");
+const IncomingWebhookLog = require("../models/IncomingWebhookLog");
 
 /**
  * 取接单工人的 openid（SaaS 商家转账收款标识）。
@@ -27,32 +27,38 @@ const IncomingWebhookLog = require('../models/IncomingWebhookLog');
 async function resolveWorkerOpenid(order) {
   if (!order || !order.assignee_user_id) return null;
   try {
-    const User = require('../models/User');
+    const User = require("../models/User");
     // 所有租户 pool 指向同一 MySQL 库（tenant.js getTenantConnection），'global' 即可查
-    const worker = await User.findById(order.assignee_user_id, 'global');
+    const worker = await User.findById(order.assignee_user_id, "global");
     return worker && worker.openid ? worker.openid : null;
-  } catch {
+  } catch (err) {
+    // P2-3：修复静默 null。SaaS 侧拿到 null openid 会跳过 identity 通知，
+    // 账本停在「未绑身份」；这里必须告警，否则工人钱发不出去却无人知晓。
+    console.warn("[LoadingReportService] 工人 openid 解析失败，上报将带 null", {
+      userId: order.assignee_user_id,
+      message: err && err.message,
+    });
     return null;
   }
 }
 
 const TARGET_URL =
   process.env.XIAOYI_LOADING_REPORT_URL ||
-  'https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed';
+  "https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed";
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
 
 function buildSignature(secret, timestamp, payloadString) {
   return (
-    'sha256=' +
+    "sha256=" +
     crypto
-      .createHmac('sha256', secret)
+      .createHmac("sha256", secret)
       .update(`${timestamp}.${payloadString}`)
-      .digest('hex')
+      .digest("hex")
   );
 }
 
 function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 class LoadingReportService {
@@ -64,84 +70,124 @@ class LoadingReportService {
    */
   static async reportCompleted(order, evidenceUrls = []) {
     // 只有第三方订单且需要装卸才上报
-    if (order.source !== 'third_party' || !order.is_loading) {
+    if (order.source !== "third_party" || !order.is_loading) {
       return { ok: true, skipped: true };
     }
 
-    const platform = await ThirdPartyPlatform.findByCode('saas');
+    const platform = await ThirdPartyPlatform.findByCode("saas");
     if (!platform || !platform.api_secret || platform.status !== 1) {
-      return { ok: false, error: 'SAAS_PLATFORM_NOT_CONFIGURED' };
+      return { ok: false, error: "SAAS_PLATFORM_NOT_CONFIGURED" };
     }
 
     const payload = {
-      event_type: 'loading.completed',
+      event_type: "loading.completed",
       third_party_order_no: order.third_party_order_no,
       is_loading: true,
       // 站点级：逐点上报表识（OpenAPI StopPoint.id）；订单级装卸无站点时为 null，SaaS 侧兼容。
       stop_point_id: order.stop_point_id || null,
       completed_at: this._beijingNow(),
-      evidence_urls: Array.isArray(evidenceUrls) ? evidenceUrls.slice(0, 9) : [],
+      evidence_urls: Array.isArray(evidenceUrls)
+        ? evidenceUrls.slice(0, 9)
+        : [],
       operator: {
-        type: 'xiaoyi_worker',
+        type: "xiaoyi_worker",
         id: order.assignee_user_id || null,
         // SaaS 侧商家转账收款标识；未绑定/未迁移时为 null，不阻断上报
         openid: await resolveWorkerOpenid(order),
       },
     };
+    // P2-3 出站自检：形状异常不再静默。上报照常发出（装卸事实不能丢），
+    // 但要把「SaaS 将跳过 identity」这件事显式告警出来。
+    if (!payload.operator.id) {
+      console.warn(
+        "[LoadingReportService] 接单工人 id 缺失，上报 operator.id=null",
+        {
+          order_no: order.order_no,
+        },
+      );
+    }
+    if (!payload.operator.openid) {
+      console.warn(
+        "[LoadingReportService] 工人 openid 未绑定，SaaS 侧将跳过 identity 通知",
+        {
+          order_no: order.order_no,
+          worker_user_id: payload.operator.id,
+        },
+      );
+    }
     const payloadString = JSON.stringify(payload);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const eventId = `${order.order_no}_loading_completed`;
-    const signature = buildSignature(platform.api_secret, timestamp, payloadString);
+    const signature = buildSignature(
+      platform.api_secret,
+      timestamp,
+      payloadString,
+    );
 
     let lastError = null;
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
       try {
         const res = await axios.post(TARGET_URL, payload, {
           headers: {
-            'Content-Type': 'application/json',
-            'X-Event-ID': eventId,
-            'X-Signature': signature,
-            'X-Timestamp': timestamp,
+            "Content-Type": "application/json",
+            "X-Event-ID": eventId,
+            "X-Signature": signature,
+            "X-Timestamp": timestamp,
           },
           timeout: 15000,
           validateStatus: () => true,
         });
         if (res.status === 200 && res.data && res.data.success) {
-          this._log(order, payloadString, 'success', eventId);
-          return { ok: true, duplicate: !!res.data.duplicate };
+          this._log(order, payloadString, "success", eventId);
+          // P2-3 闭环：SaaS 侧 payload_warnings 必须在这里可见，不能只躺在对方日志里。
+          if (
+            Array.isArray(res.data.payload_warnings) &&
+            res.data.payload_warnings.length
+          ) {
+            console.warn("[LoadingReportService] SaaS 回传 payload 告警", {
+              eventId,
+              issues: res.data.payload_warnings,
+            });
+          }
+          return {
+            ok: true,
+            duplicate: !!res.data.duplicate,
+            payload_warnings: res.data.payload_warnings || [],
+          };
         }
         lastError = `HTTP ${res.status}: ${JSON.stringify(res.data || {}).substring(0, 200)}`;
       } catch (err) {
         lastError = err && err.message ? err.message : String(err);
       }
-      if (attempt < RETRY_DELAYS_MS.length) await sleep(RETRY_DELAYS_MS[attempt]);
+      if (attempt < RETRY_DELAYS_MS.length)
+        await sleep(RETRY_DELAYS_MS[attempt]);
     }
 
-    this._log(order, payloadString, 'failed', eventId, lastError);
+    this._log(order, payloadString, "failed", eventId, lastError);
     return { ok: false, error: lastError };
   }
 
   static _beijingNow() {
-    const s = new Date().toLocaleString('sv-SE', { timeZone: 'Asia/Shanghai' });
-    return s.replace(' ', 'T') + '+08:00';
+    const s = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Shanghai" });
+    return s.replace(" ", "T") + "+08:00";
   }
 
   static async _log(order, rawBody, status, eventId, error) {
     try {
       await IncomingWebhookLog.create({
-        platform_code: 'xiaoyi_outbound',
-        event_type: 'loading.completed',
+        platform_code: "xiaoyi_outbound",
+        event_type: "loading.completed",
         event_id: eventId,
         raw_body: rawBody,
         mapped_order_id: order.id,
         external_order_no: order.third_party_order_no,
-        external_new_status: 'loading.completed',
+        external_new_status: "loading.completed",
         processing_status: status,
         error_message: error || null,
         signature_valid: 1,
       });
     } catch (logErr) {
-      console.error('LoadingReportService._log error:', logErr.message);
+      console.error("LoadingReportService._log error:", logErr.message);
     }
   }
 }

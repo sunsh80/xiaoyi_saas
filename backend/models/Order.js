@@ -96,7 +96,7 @@ class Order {
         `INSERT INTO ${this.tableName}
         (tenant_id, order_no, customer_name, phone, address, title, description, pickup_address, delivery_address,
          pickup_time, delivery_time, distance, weight, volume, amount, status, created_by, source, third_party_order_no, is_loading, stop_point_id, callback_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderData.tenant_id,
           orderNo,

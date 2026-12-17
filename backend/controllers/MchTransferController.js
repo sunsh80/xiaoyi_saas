@@ -76,6 +76,19 @@ class MchTransferController {
         // voidObligation 的 status 是账本状态（void），不是 HTTP 状态码，不能混用
         return res.status(voided.ok ? 200 : (Number(voided.status) || 500)).json({ success: voided.ok, ...voided });
       }
+      // X2b：该点完成回传后的 identity 更新（逐点独立，只补身份、不改金额/状态）。
+      if (eventType === 'order.loading.payable.identity') {
+        const bound = await PayoutLedgerService.bindObligationIdentity({
+          bizType: data.biz_type || 'loading_fee',
+          bizRef: data.biz_ref,
+          pointKey: data.point_key,
+          workerUserId: data.worker_user_id || null,
+          workerOpenid: data.worker_openid || null,
+          authorizationId: data.authorization_id || null,
+          sourceEventId: data.source_event_id || null,
+        });
+        return res.status(bound.ok ? 200 : (bound.status || 500)).json({ success: bound.ok, ...bound });
+      }
       if (eventType !== 'order.loading.payable') {
         return res.status(400).json({ success: false, error: 'UNSUPPORTED_EVENT' });
       }
@@ -125,6 +138,14 @@ class MchTransferController {
       if (!outBillNo) {
         return res.status(400).json({ success: false, error: 'OUT_BILL_NO_UNAVAILABLE' });
       }
+      // X2b：发放单 dry_run 与商户配置/真实开关一致，不再恒为 1。
+      let dryRun = true;
+      try {
+        const cfg = await MchTransferService.loadConfig(Number(obligation.brand_tenant_id));
+        dryRun = !(cfg && Number(cfg.dry_run) === 0 && process.env.XIAOYI_PAYOUT_REAL === 'true');
+      } catch (cfgErr) {
+        console.error('MchTransferController.requestPayout error: 商户配置读取失败，保持 dry_run');
+      }
       const created = await PayoutLedgerService.createPayoutOrder({
         requestNo: request_no,
         outBillNo,
@@ -133,6 +154,7 @@ class MchTransferController {
         brandTenantId: Number(obligation.brand_tenant_id),
         receiver,
         payoutChannel: obligation.payout_channel,
+        dryRun,
       });
       if (!created.ok) {
         return res.status(created.status || 500).json({ success: false, ...created });
@@ -152,13 +174,34 @@ class MchTransferController {
           ...transfer,
         });
       }
+      // X3 前置：真实出金成功后落微信单据号 + package_info 凭证（失败只告警，不回滚已发出的钱）。
+      if (!transfer.dry_run) {
+        try {
+          const receipt = await PayoutLedgerService.recordTransferIssued({
+            outBillNo,
+            transferBillNo: transfer.transfer_bill_no,
+            packageInfo: transfer.package_info,
+            state: transfer.state,
+          });
+          if (!receipt.ok) {
+            console.error('MchTransferController.requestPayout error: 凭证落库失败', receipt.code);
+          }
+        } catch (receiptErr) {
+          console.error('MchTransferController.requestPayout error: 凭证落库异常', receiptErr.message);
+        }
+      }
       return res.status(200).json({
         success: true,
         request_no,
         out_bill_no: outBillNo,
         duplicate: !!created.duplicate,
-        dry_run: true,
+        dry_run: !!transfer.dry_run,
         requestBody: transfer.requestBody || null,
+        ...(transfer.dry_run ? {} : {
+          transfer_bill_no: transfer.transfer_bill_no || '',
+          package_info: transfer.package_info || '',
+          state: transfer.state || '',
+        }),
       });
     } catch (error) {
       console.error('MchTransferController.requestPayout error:', error);

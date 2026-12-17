@@ -46,8 +46,77 @@ async function writeAudit(connection, eventType, data) {
 }
 
 /**
+ * X2b 身份绑定（逐点独立）：下单即挂应付（无身份），该点完成回传后再推一次 identity 更新。
+ * 只允许「从空到非空」补齐；已有不同值一律拒绝，防止一个点被改派给另一伙人。
+ * 已 paid / void 的点身份锁定，不再接受更新（已付人工追回，§7.7）。
+ */
+async function bindIdentityOnConnection(connection, row, params) {
+  const { workerUserId, workerOpenid, authorizationId, sourceEventId } = params || {};
+  const updates = [];
+  const args = [];
+  const fields = [
+    ['worker_user_id', workerUserId || null],
+    ['worker_openid', workerOpenid || null],
+    ['authorization_id', authorizationId || null],
+    ['source_event_id', sourceEventId || null],
+  ];
+  for (const [col, value] of fields) {
+    if (value === null || value === undefined) continue;
+    const current = row[col];
+    if (current === null || current === undefined || current === '') {
+      updates.push(`${col} = ?`);
+      args.push(value);
+    } else if (String(current) !== String(value)) {
+      return { ok: false, code: 'IDENTITY_CONFLICT', status: 409 };
+    }
+  }
+  if (!updates.length) return { ok: true, changed: false };
+  if (row.status === STATUS.PAID || row.status === STATUS.VOID) {
+    return { ok: false, code: 'IDENTITY_LOCKED', status: 409 };
+  }
+  try {
+    await connection.execute(
+      `UPDATE payout_obligations SET ${updates.join(', ')} WHERE id = ?`,
+      [...args, row.id]
+    );
+    await writeAudit(connection, 'obligation.identity', {
+      pointKeys: [row.point_key], detail: `bound=${updates.length}`,
+    });
+    return { ok: true, changed: true };
+  } catch (e) {
+    return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
+  }
+}
+
+/** 独立身份通知入口（SaaS `order.loading.payable.identity` 事件调用） */
+async function bindObligationIdentity(params) {
+  const { bizType, bizRef, pointKey, workerUserId, workerOpenid, authorizationId, sourceEventId } = params || {};
+  if (!bizType || !bizRef || !pointKey) {
+    return { ok: false, code: 'INVALID_PARAMS', status: 400 };
+  }
+  const connection = await getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT id, biz_ref, point_key, status, worker_user_id, worker_openid,
+              authorization_id, source_event_id
+       FROM payout_obligations WHERE biz_type = ? AND biz_ref = ? AND point_key = ? LIMIT 1`,
+      [bizType, bizRef, pointKey]
+    );
+    if (!rows.length) return { ok: false, code: 'OBLIGATION_NOT_FOUND', status: 404 };
+    return await bindIdentityOnConnection(connection, rows[0], {
+      workerUserId, workerOpenid, authorizationId, sourceEventId,
+    });
+  } catch (e) {
+    return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
+  } finally {
+    connection.release();
+  }
+}
+
+/**
  * 落一条业务应付单（SaaS 应付通知 / 小蚁完单上报触发）。
  * 同 point_key 重复：参数一致 → duplicate 回放；参数不一致 → 409 语义（幂等键误用）。
+ * X2b：重复投递允许「从空到非空」补齐工人身份（该点干完活才有身份）。
  */
 async function recordObligation(params) {
   const {
@@ -64,7 +133,8 @@ async function recordObligation(params) {
   const connection = await getConnection();
   try {
     const [existing] = await connection.execute(
-      `SELECT id, amount_cents, worker_openid, authorization_id, brand_tenant_id, payout_channel, status
+      `SELECT id, biz_ref, point_key, amount_cents, worker_user_id, worker_openid,
+              authorization_id, source_event_id, brand_tenant_id, payout_channel, status
        FROM payout_obligations WHERE biz_type = ? AND biz_ref = ? AND point_key = ? LIMIT 1`,
       [bizType, bizRef, pointKey]
     );
@@ -74,7 +144,13 @@ async function recordObligation(params) {
         && Number(row.brand_tenant_id) === Number(brandTenantId)
         && row.payout_channel === channel;
       if (!same) return { ok: false, code: 'IDEMPOTENCY_PARAM_MISMATCH', status: 409 };
-      return { ok: true, duplicate: true, id: row.id, status: row.status };
+      // X2b：下单即通知（无身份挂账），完成回传后同一 point_key 再推一次带身份的通知。
+      // 同键同参仍属幂等回放，但允许「从空到非空」补齐身份（只补不改，防身份错配）。
+      const bound = await bindIdentityOnConnection(connection, row, {
+        workerUserId, workerOpenid, authorizationId, sourceEventId,
+      });
+      if (!bound.ok) return bound;
+      return { ok: true, duplicate: true, id: row.id, status: row.status, identityBound: bound.changed };
     }
     const [result] = await connection.execute(
       `INSERT INTO payout_obligations
@@ -130,7 +206,7 @@ async function voidObligation(params) {
  * 点数与声明一致，然后把 obligation 从 payable 置 claimed（跨侧占用事实）。
  */
 async function createPayoutOrder(params) {
-  const { requestNo, outBillNo, obligationIds, amountCents, brandTenantId, receiver, payoutChannel } = params || {};
+  const { requestNo, outBillNo, obligationIds, amountCents, brandTenantId, receiver, payoutChannel, dryRun } = params || {};
   if (!requestNo || !outBillNo || !Array.isArray(obligationIds) || !obligationIds.length
     || !(Number(amountCents) > 0) || !receiver || !receiver.type || !receiver.ref) {
     return { ok: false, code: 'INVALID_PARAMS', status: 400 };
@@ -159,7 +235,8 @@ async function createPayoutOrder(params) {
       return { ok: true, duplicate: true, state: row.state, dry_run: !!row.dry_run };
     }
     const marks = obligationIds.map(() => '?').join(',');
-    const sql = 'SELECT id, point_key, amount_cents, brand_tenant_id, payout_channel, status '
+    const sql = 'SELECT id, point_key, amount_cents, brand_tenant_id, payout_channel, status, '
+      + 'worker_openid, authorization_id '
       + 'FROM payout_obligations WHERE id IN (' + marks + ') FOR UPDATE';
     const [rows] = await connection.execute(sql, obligationIds);
     if (rows.length !== obligationIds.length) {
@@ -173,6 +250,17 @@ async function createPayoutOrder(params) {
         await connection.rollback();
         return { ok: false, code: 'OBLIGATION_NOT_PAYABLE_OR_CHANNEL_MISMATCH', status: 409 };
       }
+      // X2b「干完就给钱、没干活不发钱」：身份由该点完成回传时的 identity 更新决定，
+      // 不允许调用方凭空指定收款人；且 receiver.ref 必须等于账本已绑定的身份。
+      if (!row.worker_openid && !row.authorization_id) {
+        await connection.rollback();
+        return { ok: false, code: 'IDENTITY_NOT_BOUND', status: 409 };
+      }
+      const expectedRef = receiver.type === 'authorization_id' ? row.authorization_id : row.worker_openid;
+      if (!expectedRef || String(expectedRef) !== String(receiver.ref)) {
+        await connection.rollback();
+        return { ok: false, code: 'RECEIVER_IDENTITY_MISMATCH', status: 409 };
+      }
       sum += Number(row.amount_cents);
     }
     if (sum !== Number(amountCents)) {
@@ -183,9 +271,9 @@ async function createPayoutOrder(params) {
       `INSERT INTO payout_orders
        (request_no, out_bill_no, obligation_ids, amount_cents, brand_tenant_id,
         payout_channel, receiver_type, receiver_ref, state, dry_run)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [requestNo, outBillNo, JSON.stringify(obligationIds), amountCents, brandTenantId,
-        channel, receiver.type, receiver.ref, 'created']
+        channel, receiver.type, receiver.ref, 'created', dryRun === false ? 0 : 1]
     );
     const updateSql = 'UPDATE payout_obligations SET status = ? WHERE id IN (' + marks + ')';
     await connection.execute(updateSql, [STATUS.CLAIMED, ...obligationIds]);
@@ -195,7 +283,7 @@ async function createPayoutOrder(params) {
       detail: `obligation_ids=${JSON.stringify(obligationIds)}`,
     });
     await connection.commit();
-    return { ok: true, id: result.insertId, dry_run: true, state: 'created' };
+    return { ok: true, id: result.insertId, dry_run: dryRun !== false, state: 'created' };
   } catch (e) {
     try { await connection.rollback(); } catch { /* 已回滚 */ }
     return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
@@ -232,24 +320,55 @@ async function closeByNotify(payload) {
     const ids = (() => {
       try { return JSON.parse(order.obligation_ids || '[]'); } catch { return []; }
     })();
-    const nextState = state === 'SUCCESS' ? 'success' : 'failed';
+    // X2b 四态状态机（与 SaaS wechatTransferNotify 的 SUCCESS / WAIT_USER_CONFIRM /
+    // FAILED / CANCELLED 口径对齐）：WAIT_USER_CONFIRM 是「等用户确认收款」，
+    // 既不能关为已付、也不能退回 payable（否则该点可被二次 claim → 重复出金）。
+    const isSuccess = state === 'SUCCESS';
+    const isTerminalFailure = state === 'FAILED' || state === 'CANCELLED';
+    const nextState = isSuccess ? 'success' : (isTerminalFailure ? 'failed' : 'processing');
     await connection.execute(
       `UPDATE payout_orders SET state = ?, notify_payload = ? WHERE id = ?`,
       [nextState, JSON.stringify({ out_bill_no, state, transfer_bill_no: transfer_bill_no || '' }), order.id]
     );
-    if (ids.length) {
+    if (ids.length && (isSuccess || isTerminalFailure)) {
       const marks = ids.map(() => '?').join(',');
       const sql = 'UPDATE payout_obligations SET status = ? WHERE id IN (' + marks + ')';
-      await connection.execute(sql, [state === 'SUCCESS' ? STATUS.PAID : STATUS.PAYABLE, ...ids]);
+      await connection.execute(sql, [isSuccess ? STATUS.PAID : STATUS.PAYABLE, ...ids]);
     }
     await writeAudit(connection, 'order.close', {
       requestNo: null, outBillNo: out_bill_no,
-      pointKeys: [], detail: `state=${state}, transfer_bill_no=${transfer_bill_no || ''}`,
+      pointKeys: [], detail: `state=${state}, next=${nextState}, transfer_bill_no=${transfer_bill_no || ''}`,
     });
     await connection.commit();
-    return { ok: true, state: nextState };
+    return { ok: true, state: nextState, pending: !isSuccess && !isTerminalFailure };
   } catch (e) {
     try { await connection.rollback(); } catch { /* 已回滚 */ }
+    return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
+  } finally {
+    connection.release();
+  }
+}
+
+/**
+ * X3 前置凭证：真实出金发起成功后落微信单据号与确认收款所需 package_info。
+ * 只更新 dry_run=0 的发放单；失败由调用方记日志告警（钱已发出，不得因此回滚）。
+ */
+async function recordTransferIssued(params) {
+  const { outBillNo, transferBillNo, packageInfo, state, wxState } = params || {};
+  if (!outBillNo) return { ok: false, code: 'INVALID_PARAMS', status: 400 };
+  const connection = await getConnection();
+  try {
+    const [r] = await connection.execute(
+      `UPDATE payout_orders SET transfer_bill_no = ?, package_info = ?, wx_state = ?, state = ?
+       WHERE out_bill_no = ? AND dry_run = 0`,
+      [transferBillNo || '', packageInfo || '', wxState || state || '', state || 'processing', outBillNo]
+    );
+    await writeAudit(connection, 'order.issued', {
+      outBillNo, pointKeys: [],
+      detail: `transfer_bill_no=${transferBillNo || ''}, state=${state || ''}`,
+    });
+    return { ok: true, changed: r && r.affectedRows ? r.affectedRows : 0 };
+  } catch (e) {
     return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
   } finally {
     connection.release();
@@ -298,9 +417,11 @@ async function summarize(brandTenantId) {
 
 module.exports = {
   recordObligation,
+  bindObligationIdentity,
   voidObligation,
   createPayoutOrder,
   closeByNotify,
+  recordTransferIssued,
   getObligation,
   summarize,
   BIZ_TYPES,

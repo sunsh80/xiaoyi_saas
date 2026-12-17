@@ -1,9 +1,13 @@
 #!/usr/bin/env node
 /**
- * 演练：小蚁侧商家转账 X1 全链路（不碰真钱、不连真实 MySQL / 微信）
+ * 演练：小蚁侧商家转账 X1 + X2b 全链路（不碰真钱、不连真实 MySQL / 微信）
  *
- * 链路：SaaS 应付通知(HMAC) → 落通用应付单 → 发放演练(dry_run 回放请求体)
- *      → 微信加密回执解密 → 关账 success → 重复回执幂等 / 已付冲销人工追回 / 对账摘要。
+ * X2b 口径（用户 17:34 拍板）：下单即通知挂应付（无身份）→ 该点完成回传后
+ *   推一次 identity 更新解锁发放 → 逐点独立、干完就给钱；两点之间无必然联系。
+ *
+ * 链路：SaaS 应付通知(HMAC，无身份) → identity 更新(HMAC) → 发放演练(dry_run 回放)
+ *      → WAIT_USER_CONFIRM 不退回 payable → SUCCESS 关账 → 重复回执幂等
+ *      → 已付冲销人工追回 / 第二个点未干活不发钱 / 对账摘要零误差。
  *
  * 运行：node scripts/drill-mch-transfer-payout.js
  */
@@ -83,6 +87,16 @@ const connection = {
       state.audits.push({ event_type: params[0], request_no: params[1], out_bill_no: params[2] });
       return [{ insertId: nextId++ }, []];
     }
+    // X2b identity 动态 SET（只补不改）：形如 SET worker_openid = ?, authorization_id = ? WHERE id = ?
+    if (sql.includes('UPDATE payout_obligations SET') && sql.includes('WHERE id = ?')
+        && !sql.includes('status = ?')) {
+      const setPart = sql.split('SET ')[1].split(' WHERE id = ?')[0];
+      const cols = setPart.split(',').map(s => s.trim().split(' = ')[0].trim());
+      const id = Number(params[params.length - 1]);
+      const o = state.obligations.find(x => x.id === id);
+      if (o) cols.forEach((col, i) => { o[col] = params[i]; });
+      return [{ affectedRows: o ? 1 : 0 }, []];
+    }
     if (sql.includes('UPDATE payout_orders SET state = ?')) {
       const order = state.orders.find(o => o.id === Number(params[2]));
       if (order) { order.state = params[0]; order.notify_payload = params[1]; }
@@ -143,6 +157,15 @@ function encryptResource(plain) {
   };
 }
 
+function signedReq(payload) {
+  const raw = JSON.stringify(payload);
+  const ts = Math.floor(Date.now() / 1000).toString();
+  return {
+    body: payload, rawBody: raw,
+    headers: { 'x-timestamp': ts, 'x-signature': `sha256=${buildOutgoingHmac(SECRET, ts, raw)}` },
+  };
+}
+
 const results = [];
 function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name}`); }
 
@@ -156,88 +179,136 @@ function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name
     payout_channel: 'xiaoyi', dry_run: 1, status: 1,
   });
 
-  // 1) SaaS 应付通知（HMAC）
-  const payload = {
+  // 1) 下单即通知：无身份挂应付（逐点独立，一条一点）
+  const payable = {
     event_type: 'order.loading.payable',
     data: {
       biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:2:delivery',
-      amount: 10, brand_tenant_id: 76, authorization_id: 'AUTH_DRILL_1',
-      worker_openid: 'oXiaoYiDrill', source_event_id: 'EVT1',
+      amount: 10, brand_tenant_id: 76, payout_channel: 'xiaoyi',
     },
   };
-  const raw = JSON.stringify(payload);
-  const ts = Math.floor(Date.now() / 1000).toString();
-  const req1 = {
-    body: payload, rawBody: raw,
-    headers: { 'x-timestamp': ts, 'x-signature': `sha256=${buildOutgoingHmac(SECRET, ts, raw)}` },
-  };
   const r1 = res();
-  await Controller.receivePayable(req1, r1);
+  await Controller.receivePayable(signedReq(payable), r1);
   assert.strictEqual(r1.statusCode, 201);
   assert.strictEqual(r1.body.success, true);
   assert.strictEqual(state.obligations.length, 1);
-  pass('应付通知验签通过并落 1 条应付单（1000 分）');
+  assert.strictEqual(state.obligations[0].authorization_id, null);
+  assert.strictEqual(state.obligations[0].worker_openid, null);
+  pass('下单即通知：逐点挂 1 条应付单（1000 分），无工人身份');
 
-  // 2) 签名错误 fail-closed
+  // 2) 该点完成回传后的 identity 更新（同一 point_key，只补身份）
+  const identity = {
+    event_type: 'order.loading.payable.identity',
+    data: {
+      biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:2:delivery',
+      worker_openid: 'oXiaoYiDrill', authorization_id: 'AUTH_DRILL_1',
+      source_event_id: 'EVT1',
+    },
+  };
   const r2 = res();
-  await Controller.receivePayable({ ...req1, headers: { 'x-timestamp': ts, 'x-signature': 'sha256=bad' } }, r2);
-  assert.strictEqual(r2.statusCode, 401);
+  await Controller.receivePayable(signedReq(identity), r2);
+  assert.strictEqual(r2.statusCode, 200);
+  assert.strictEqual(r2.body.success, true);
+  assert.strictEqual(state.obligations[0].authorization_id, 'AUTH_DRILL_1');
+  assert.strictEqual(state.obligations[0].worker_openid, 'oXiaoYiDrill');
+  assert.strictEqual(state.obligations.length, 1, 'identity 更新不得新建应付单');
+  assert.ok(state.audits.some(a => a.event_type === 'obligation.identity'));
+  pass('该点完成回传推 identity 更新：只补身份、不新建应付、留审计');
+
+  // 3) 第二个点独立挂账（另一伙人，尚未干活）
+  const payable2 = {
+    event_type: 'order.loading.payable',
+    data: {
+      biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:3:delivery',
+      amount: 10, brand_tenant_id: 76, payout_channel: 'xiaoyi',
+    },
+  };
+  const rp2 = res();
+  await Controller.receivePayable(signedReq(payable2), rp2);
+  assert.strictEqual(rp2.statusCode, 201);
+  assert.strictEqual(state.obligations.length, 2);
+  const rNoWork = res();
+  await Controller.requestPayout({
+    body: { request_no: 'REQ_NO_WORK', obligation_id: state.obligations[1].id,
+      receiver: { type: 'authorization_id', ref: 'AUTH_OTHER_CREW' } },
+  }, rNoWork);
+  assert.strictEqual(rNoWork.statusCode, 409);
+  assert.strictEqual(rNoWork.body.code, 'IDENTITY_NOT_BOUND');
+  pass('逐点独立：第二个点未干活不发钱（IDENTITY_NOT_BOUND），不影响第一个点');
+
+  // 4) 签名错误 fail-closed
+  const r4 = res();
+  await Controller.receivePayable({
+    ...signedReq(payable), headers: { 'x-timestamp': Math.floor(Date.now() / 1000).toString(), 'x-signature': 'sha256=bad' },
+  }, r4);
+  assert.strictEqual(r4.statusCode, 401);
   pass('HMAC 验签失败 401 fail-closed');
 
-  // 3) 发放演练：dry_run 回放请求体，不调用微信
-  const r3 = res();
+  // 5) 发放演练：dry_run 回放请求体，不调用微信
+  const r5 = res();
   await Controller.requestPayout({
     body: { request_no: 'REQ_DRILL_1', obligation_id: 1,
       receiver: { type: 'authorization_id', ref: 'AUTH_DRILL_1' } },
-  }, r3);
-  assert.strictEqual(r3.statusCode, 200);
-  assert.strictEqual(r3.body.dry_run, true);
-  assert.ok(r3.body.requestBody.authorization_id === 'AUTH_DRILL_1');
-  assert.strictEqual(r3.body.requestBody.transfer_amount, 1000);
+  }, r5);
+  assert.strictEqual(r5.statusCode, 200);
+  assert.strictEqual(r5.body.dry_run, true);
+  assert.ok(r5.body.requestBody.authorization_id === 'AUTH_DRILL_1');
+  assert.strictEqual(r5.body.requestBody.transfer_amount, 1000);
   assert.strictEqual(state.orders.length, 1);
   assert.strictEqual(state.obligations[0].status, 'claimed');
   assert.ok(!captured.some(c => c.sql.includes('api.mch.weixin.qq.com')));
   pass('发放演练生成发放单并 claim，dry_run 回放微信请求体（未调用微信）');
 
-  // 4) 同 request_no 换参数 → 幂等契约 409
-  const r4 = res();
+  // 6) 同 request_no 换参数 → 幂等回放（不出第二笔）
+  const r6 = res();
   await Controller.requestPayout({
     body: { request_no: 'REQ_DRILL_1', obligation_id: 1,
       receiver: { type: 'openid', ref: 'oXiaoYiDrill' } },
-  }, r4);
-  assert.strictEqual(r4.statusCode, 200); // 回放原结论（参数未变，out_bill_no 由 point_key 派生）
+  }, r6);
+  assert.strictEqual(r6.statusCode, 200);
+  assert.strictEqual(state.orders.length, 1);
   pass('同 request_no 同参回放，不重复建单');
 
-  // 5) 微信加密回执 → 关账 success
-  const outBillNo = r3.body.out_bill_no;
-  const r5 = res();
-  await Controller.transferNotify({ body: encryptResource({ out_bill_no: outBillNo, state: 'SUCCESS', transfer_bill_no: 'TB1' }) }, r5);
-  assert.strictEqual(r5.statusCode, 200);
-  assert.strictEqual(r5.body.code, 'SUCCESS');
+  // 7) WAIT_USER_CONFIRM：保持 claimed，绝不退回 payable（防重复出金）
+  const outBillNo = r5.body.out_bill_no;
+  const r7 = res();
+  await Controller.transferNotify({ body: encryptResource({ out_bill_no: outBillNo, state: 'WAIT_USER_CONFIRM' }) }, r7);
+  assert.strictEqual(r7.statusCode, 200);
+  assert.strictEqual(state.orders[0].state, 'processing');
+  assert.strictEqual(state.obligations[0].status, 'claimed');
+  pass('WAIT_USER_CONFIRM 回执：processing + claimed，不退回 payable');
+
+  // 8) SUCCESS 关账
+  const r8 = res();
+  await Controller.transferNotify({ body: encryptResource({ out_bill_no: outBillNo, state: 'SUCCESS', transfer_bill_no: 'TB1' }) }, r8);
+  assert.strictEqual(r8.statusCode, 200);
+  assert.strictEqual(r8.body.code, 'SUCCESS');
   assert.strictEqual(state.orders[0].state, 'success');
   assert.strictEqual(state.obligations[0].status, 'paid');
   pass('APIv3 回执解密后按 out_bill_no 关账 success / paid');
 
-  // 6) 重复回执幂等
-  const r6 = res();
-  await Controller.transferNotify({ body: encryptResource({ out_bill_no: outBillNo, state: 'SUCCESS' }) }, r6);
-  assert.strictEqual(r6.statusCode, 200);
+  // 9) 重复回执幂等
+  const r9 = res();
+  await Controller.transferNotify({ body: encryptResource({ out_bill_no: outBillNo, state: 'SUCCESS' }) }, r9);
+  assert.strictEqual(r9.statusCode, 200);
   assert.strictEqual(state.orders.length, 1);
   pass('重复回执幂等，不新增发放单');
 
-  // 7) 已付冲销 → 人工追回分支
+  // 10) 已付冲销 → 人工追回分支
   const voided = await Ledger.voidObligation({ bizType: 'loading_fee', bizRef: '990075', pointKey: '990075:2:delivery' });
   assert.strictEqual(voided.code, 'ALREADY_PAID_MANUAL_RECOVERY');
   pass('已付应付单冲销被拒，走人工追回分支');
 
-  // 8) 对账摘要零误差
+  // 11) 对账摘要零误差
   const summary = await Ledger.summarize(76);
   assert.strictEqual(summary.ok, true);
-  assert.strictEqual(summary.obligations[0].status, 'paid');
-  assert.strictEqual(summary.obligations[0].total, 1000);
+  const paidGroup = summary.obligations.find(o => o.status === 'paid');
+  const payableGroup = summary.obligations.find(o => o.status === 'payable');
+  assert.strictEqual(paidGroup.total, 1000);
+  assert.strictEqual(payableGroup.total, 1000, '第二个点未干活仍挂应付，独立留账');
   assert.strictEqual(summary.orders[0].state, 'success');
   assert.strictEqual(summary.orders[0].total, 1000);
-  pass('对账摘要：应付 1000 分 = 发放 1000 分，零误差');
+  pass('对账摘要：已付 1000 分 = 发放 1000 分；未干活点独立挂账 1000 分');
 
   const failed = results.filter(r => !r.ok);
   console.log(`\n演练结果：${results.length - failed.length}/${results.length} PASS`);

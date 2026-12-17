@@ -5,9 +5,11 @@
  * X2b 口径（用户 17:34 拍板）：下单即通知挂应付（无身份）→ 该点完成回传后
  *   推一次 identity 更新解锁发放 → 逐点独立、干完就给钱；两点之间无必然联系。
  *
- * 链路：SaaS 应付通知(HMAC，无身份) → identity 更新(HMAC) → 发放演练(dry_run 回放)
- *      → WAIT_USER_CONFIRM 不退回 payable → SUCCESS 关账 → 重复回执幂等
- *      → 已付冲销人工追回 / 第二个点未干活不发钱 / 对账摘要零误差。
+ * 链路：SaaS 应付通知(HMAC，无身份) → identity 更新(HMAC，立即 ACK 入异步队列)
+ *      → 队列串行消费自动发放(dry_run 回放) → 发放演练 → WAIT_USER_CONFIRM 不退回 payable
+ *      → SUCCESS 关账 → 重复回执幂等 → 已付冲销人工追回 / 第二个点未干活不发钱
+ *      → 重复 identity 幂等 / 对账摘要零误差。
+ * X3b：identity 响应只给 payout.queued 入队回执；断言发放产物前须 await Queue.drain()。
  *
  * 运行：node scripts/drill-mch-transfer-payout.js
  */
@@ -131,6 +133,7 @@ require.cache[tenantPath] = {
 
 const Controller = require('../backend/controllers/MchTransferController');
 const Ledger = require('../backend/services/PayoutLedgerService');
+const Queue = require('../backend/services/PayoutDispatchQueue');
 const { buildOutgoingHmac } = require('../backend/utils/mchTransferCrypto');
 
 function res() {
@@ -215,17 +218,29 @@ function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name
   assert.ok(state.audits.some(a => a.event_type === 'obligation.identity'));
   pass('该点完成回传推 identity 更新：只补身份、不新建应付、留审计');
 
-  // 2b) X3a：identity 解锁后自动发放（用户 19:11 拍板 A「干完就给钱」）
-  assert.strictEqual(r2.body.payout.ok, true);
-  assert.strictEqual(r2.body.payout.dry_run, true);
+  // 2b) X3b：identity 立即 ACK 并入队（HTTP 200 只表投递确认，不表出金完成）
+  assert.strictEqual(r2.body.payout.queued, true);
   assert.strictEqual(r2.body.payout.duplicate, false);
+  assert.match(r2.body.payout.request_no, /^AUTO-XYPAY[0-9A-F]{16}$/);
+  assert.strictEqual(r2.body.payout.ok, undefined, 'ACK 不得携带发放结果');
+  assert.strictEqual(r2.body.payout.dry_run, undefined, 'ACK 不得等待微信/发放返回');
+  assert.strictEqual(state.orders.length, 0, '入队阶段不得已经建发放单');
+  pass('X3b 立即 ACK：payout.queued 回执，不 await 发放、不携带出金结果');
+
+  // 2c) X3a：队列串行消费后自动发放（用户 19:11 拍板 A「干完就给钱」）
+  const drained = await Queue.drain();
+  assert.strictEqual(drained.running, false);
+  assert.strictEqual(drained.size, 0);
+  assert.strictEqual(drained.last_result.ok, true);
+  assert.strictEqual(drained.last_result.dry_run, true);
+  assert.strictEqual(drained.last_result.duplicate, false);
   assert.strictEqual(state.orders.length, 1);
-  assert.strictEqual(state.orders[0].request_no, `AUTO-${r2.body.payout.out_bill_no}`);
+  assert.strictEqual(state.orders[0].request_no, `AUTO-${drained.last_result.out_bill_no}`);
   assert.strictEqual(state.orders[0].receiver_type, 'authorization_id');
   assert.strictEqual(state.orders[0].receiver_ref, 'AUTH_DRILL_1');
   assert.strictEqual(state.obligations[0].status, 'claimed');
   assert.ok(state.audits.some(a => a.event_type === 'payout.auto'));
-  pass('identity 解锁后自动发放：AUTO-<out_bill_no> 幂等键、账本派生收款人、dry_run 回放并 claim');
+  pass('队列串行消费后自动发放：AUTO-<out_bill_no> 幂等键、账本派生收款人、dry_run 回放并 claim');
 
   // 演练夹具隔离：精确清理自动发放产物，保留后续 X1 requestPayout 演练路径（生产不回滚）
   state.orders.length = 0;
@@ -347,16 +362,19 @@ function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name
   const ri3 = res();
   await Controller.receivePayable(signedReq(identity3), ri3);
   assert.strictEqual(ri3.statusCode, 200);
-  assert.strictEqual(ri3.body.payout.ok, true);
+  assert.strictEqual(ri3.body.payout.queued, true);
   assert.strictEqual(ri3.body.payout.duplicate, false);
+  await Queue.drain();
+  assert.strictEqual(Queue.stats().last_result.ok, true);
   const ordersAfterFirst = state.orders.length;
   const rid3 = res();
   await Controller.receivePayable(signedReq(identity3), rid3);
   assert.strictEqual(rid3.statusCode, 200);
-  assert.strictEqual(rid3.body.payout.ok, true);
-  assert.strictEqual(rid3.body.payout.duplicate, true, '重复 identity 必须回放');
+  assert.strictEqual(rid3.body.payout.queued, true);
+  await Queue.drain();
+  assert.strictEqual(Queue.stats().last_result.duplicate, true, '重复 identity 必须回放');
   assert.strictEqual(state.orders.length, ordersAfterFirst, '不得重复建单/出钱');
-  pass('自动发放幂等：重复 identity 通知 duplicate 回放，不重复建单/出钱');
+  pass('自动发放幂等：重复 identity 入队后 duplicate 回放，不重复建单/出钱');
 
   const failed = results.filter(r => !r.ok);
   console.log(`\n演练结果：${results.length - failed.length}/${results.length} PASS`);

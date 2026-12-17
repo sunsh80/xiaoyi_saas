@@ -32,16 +32,21 @@ function getTenantConnection(tenantCode) {
  * 租户中间件（Express 兼容）
  */
 async function tenantMiddleware(req, res, next) {
-  // 跳过 /auth、/admin、/images 和 /payments/callback 路由
+  // 跳过 /auth、/admin、/images、/payments/callback 与微信商家转账回执
   // /auth: 认证相关不需要租户验证
   // /admin: 总后台管理，使用自己的认证体系
   // /images: 静态资源
   // /payments/callback: 支付回调
+  // /api/v1/payments/wechat/transfer-notify: 微信 APIv3 MCHTRANSFER.BILL.FINISHED 回执。
+  //   微信服务端回调不带 x-tenant-code，且经公网 nginx 转发时 Host=api.ifyes.top
+  //   会被下方「从子域名推导 tenant_code」取成 'api' 而 404；此端点靠 APIv3
+  //   回执解密 + out_bill_no 关账识别业务，不需要租户上下文（X3 公网回执前置）。
   if (req.originalUrl.startsWith('/auth/') ||
       req.originalUrl.startsWith('/admin/') ||
       req.originalUrl.startsWith('/images/') ||
       req.originalUrl === '/payments/callback' ||
-      req.originalUrl.includes('/v1/webhook/incoming/')) {
+      req.originalUrl.includes('/v1/webhook/incoming/') ||
+      req.originalUrl.includes('/v1/payments/wechat/transfer-notify')) {
     return next();
   }
 

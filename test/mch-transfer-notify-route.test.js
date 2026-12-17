@@ -17,7 +17,10 @@ const { test } = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
-const express = require('express');
+// 生产依赖只装在 backend/node_modules（根无 node_modules），从 backend 目录解析。
+const backendDir = path.join(__dirname, '..', 'backend');
+const backendRequire = require('node:module').createRequire(path.join(backendDir, 'server.js'));
+const express = backendRequire('express');
 
 const tenantPath = require.resolve('../backend/middleware/tenant');
 // 只打桩 mysql2 连接池，保留真实 tenantMiddleware 逻辑（否则空壳中间件会挂住请求）。

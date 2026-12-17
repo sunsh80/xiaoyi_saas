@@ -215,6 +215,22 @@ function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name
   assert.ok(state.audits.some(a => a.event_type === 'obligation.identity'));
   pass('该点完成回传推 identity 更新：只补身份、不新建应付、留审计');
 
+  // 2b) X3a：identity 解锁后自动发放（用户 19:11 拍板 A「干完就给钱」）
+  assert.strictEqual(r2.body.payout.ok, true);
+  assert.strictEqual(r2.body.payout.dry_run, true);
+  assert.strictEqual(r2.body.payout.duplicate, false);
+  assert.strictEqual(state.orders.length, 1);
+  assert.strictEqual(state.orders[0].request_no, `AUTO-${r2.body.payout.out_bill_no}`);
+  assert.strictEqual(state.orders[0].receiver_type, 'authorization_id');
+  assert.strictEqual(state.orders[0].receiver_ref, 'AUTH_DRILL_1');
+  assert.strictEqual(state.obligations[0].status, 'claimed');
+  assert.ok(state.audits.some(a => a.event_type === 'payout.auto'));
+  pass('identity 解锁后自动发放：AUTO-<out_bill_no> 幂等键、账本派生收款人、dry_run 回放并 claim');
+
+  // 演练夹具隔离：精确清理自动发放产物，保留后续 X1 requestPayout 演练路径（生产不回滚）
+  state.orders.length = 0;
+  state.obligations[0].status = 'payable';
+
   // 3) 第二个点独立挂账（另一伙人，尚未干活）
   const payable2 = {
     event_type: 'order.loading.payable',
@@ -309,6 +325,38 @@ function pass(name) { results.push({ name, ok: true }); console.log(`PASS ${name
   assert.strictEqual(summary.orders[0].state, 'success');
   assert.strictEqual(summary.orders[0].total, 1000);
   pass('对账摘要：已付 1000 分 = 发放 1000 分；未干活点独立挂账 1000 分');
+
+  // 12) X3a 自动发放幂等：第三个点干完 → 自动发放 → 重复 identity 通知只回放不重复出钱
+  const payable3 = {
+    event_type: 'order.loading.payable',
+    data: {
+      biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:9:delivery',
+      amount: 10, brand_tenant_id: 76, payout_channel: 'xiaoyi',
+    },
+  };
+  const rp3 = res();
+  await Controller.receivePayable(signedReq(payable3), rp3);
+  assert.strictEqual(rp3.statusCode, 201);
+  const identity3 = {
+    event_type: 'order.loading.payable.identity',
+    data: {
+      biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:9:delivery',
+      worker_openid: 'oXiaoYiCrew9', source_event_id: 'EVT9',
+    },
+  };
+  const ri3 = res();
+  await Controller.receivePayable(signedReq(identity3), ri3);
+  assert.strictEqual(ri3.statusCode, 200);
+  assert.strictEqual(ri3.body.payout.ok, true);
+  assert.strictEqual(ri3.body.payout.duplicate, false);
+  const ordersAfterFirst = state.orders.length;
+  const rid3 = res();
+  await Controller.receivePayable(signedReq(identity3), rid3);
+  assert.strictEqual(rid3.statusCode, 200);
+  assert.strictEqual(rid3.body.payout.ok, true);
+  assert.strictEqual(rid3.body.payout.duplicate, true, '重复 identity 必须回放');
+  assert.strictEqual(state.orders.length, ordersAfterFirst, '不得重复建单/出钱');
+  pass('自动发放幂等：重复 identity 通知 duplicate 回放，不重复建单/出钱');
 
   const failed = results.filter(r => !r.ok);
   console.log(`\n演练结果：${results.length - failed.length}/${results.length} PASS`);

@@ -7,6 +7,10 @@
  *   ② receivePayable  —— SaaS 侧「应付小蚁 / 冲销」通知（HMAC 对称校验，落通用应付账本）；
  *   ③ requestPayout   —— 发放演练入口（apiKeyAuth 保护，dry_run 不调用微信）。
  *
+ * X3a（用户 19:11 拍板 A）：② 的 identity 分支绑定成功后自动发起发放，
+ *   即「这个点一伙人干，干完就给钱」；自动发放失败不改写通知响应状态码，
+ *   结果随 payout 字段回传 + payout_audit 留痕，由 issuePending() 补偿。
+ *
  * 红线：
  *   · 转账回执地址与支付回调分开；解密失败必须回非 2xx 让微信重试（SaaS 990038 事故）；
  *   · 未验签 / 配置缺失 / 通道非 xiaoyi 一律 fail-closed；
@@ -21,6 +25,7 @@ const {
 } = require('../utils/mchTransferCrypto');
 const MchTransferService = require('../services/MchTransferService');
 const PayoutLedgerService = require('../services/PayoutLedgerService');
+const PayoutIssuanceService = require('../services/PayoutIssuanceService');
 
 class MchTransferController {
   /** 微信商家转账回执（无需鉴权，靠 APIv3 解密与 out_bill_no 匹配） */
@@ -87,7 +92,23 @@ class MchTransferController {
           authorizationId: data.authorization_id || null,
           sourceEventId: data.source_event_id || null,
         });
-        return res.status(bound.ok ? 200 : (bound.status || 500)).json({ success: bound.ok, ...bound });
+        const response = { success: bound.ok, ...bound };
+        if (bound.ok) {
+          // 干完就给钱：identity 解锁后立即按点自动发放（幂等、fail-closed、失败留痕可补偿）。
+          // 不改写通知状态码，避免 SaaS 侧重试风暴；重复 identity 由 AUTO-<out_bill_no> 回放。
+          try {
+            response.payout = await PayoutIssuanceService.issueByObligation({
+              bizType: data.biz_type || 'loading_fee',
+              bizRef: data.biz_ref,
+              pointKey: data.point_key,
+              trigger: 'identity',
+            });
+          } catch {
+            console.error('MchTransferController.receivePayable error: 自动发放异常（由对账补偿）');
+            response.payout = { ok: false, code: 'AUTO_ISSUE_EXCEPTION' };
+          }
+        }
+        return res.status(bound.ok ? 200 : (bound.status || 500)).json(response);
       }
       if (eventType !== 'order.loading.payable') {
         return res.status(400).json({ success: false, error: 'UNSUPPORTED_EVENT' });

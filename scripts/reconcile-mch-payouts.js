@@ -11,7 +11,8 @@
  *   ① 应付单各状态计数/金额；② 发放单各状态计数/金额；
  *   ③ 已付应付金额 = success 发放单金额（按 brand_tenant_id）；
  *   ④ claimed 应付 vs 在途发放单（created/processing）数量提示；
- *   ⑤ 审计流水完整性（order.create / order.close 成对）。
+ *   ⑤ 审计流水完整性（order.create / order.close 成对）；
+ *   ⑥ X3a 自动发放补偿可见性（已绑身份仍 payable 的点数应为 0，非 0 即漏发待补偿）。
  */
 'use strict';
 
@@ -36,6 +37,7 @@ if (STUB) {
         if (sql.includes('GROUP BY status')) return [rows, []];
         if (sql.includes('GROUP BY state, dry_run')) return [orders, []];
         if (sql.includes('GROUP BY event_type')) return [audits, []];
+        if (sql.includes('COUNT(*) AS n') && sql.includes("status = 'payable'")) return [[{ n: 0 }], []];
         if (sql.includes('obligation_ids')) return [{ n: 0 }, []];
         return [[], []];
       },
@@ -61,6 +63,11 @@ const args = BRAND === null ? [] : [BRAND];
        FROM payout_orders WHERE 1 = 1${brandClause} GROUP BY state, dry_run, brand_tenant_id`, args);
     const [audits] = await connection.execute(
       `SELECT event_type, COUNT(*) AS n FROM payout_audit GROUP BY event_type`, []);
+    const [pending] = await connection.execute(
+      `SELECT COUNT(*) AS n FROM payout_obligations
+       WHERE status = 'payable' AND payout_channel = 'xiaoyi'${brandClause}
+         AND ((authorization_id IS NOT NULL AND authorization_id <> '')
+              OR (worker_openid IS NOT NULL AND worker_openid <> ''))`, args);
 
     const paid = obligations.filter(r => r.status === 'paid');
     const success = orders.filter(r => r.state === 'success');
@@ -89,6 +96,12 @@ const args = BRAND === null ? [] : [BRAND];
     checks.push({
       name: '⑤ 审计流水成对（create/close）', ok: closed <= created,
       detail: `create=${created}, close=${closed}`,
+    });
+    const pendingCount = pending.length ? Number(pending[0].n) : 0;
+    checks.push({
+      name: '⑥ 已绑身份未发放（应为 0，非 0 走 issuePending 补偿）',
+      ok: pendingCount === 0,
+      detail: `pending=${pendingCount}`,
     });
   } finally {
     connection.release();

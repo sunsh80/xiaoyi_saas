@@ -375,6 +375,30 @@ async function recordTransferIssued(params) {
   }
 }
 
+/**
+ * 按跨侧业务键取单条应付（X3a 自动发放用）：identity 通知只带 biz_ref/point_key，
+ * 发放服务据此派生 out_bill_no / 收款人 / 金额 / 品牌租户，禁止调用方指定。
+ * 只读；查不到或库不可用一律返回 null（fail-closed）。
+ */
+async function getObligationByPoint(params) {
+  const { bizType, bizRef, pointKey } = params || {};
+  if (!bizType || !bizRef || !pointKey) return null;
+  const connection = await getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT id, biz_type, biz_ref, point_key, amount_cents, brand_tenant_id,
+              authorization_id, worker_openid, worker_user_id, payout_channel, status
+       FROM payout_obligations WHERE biz_type = ? AND biz_ref = ? AND point_key = ? LIMIT 1`,
+      [bizType, bizRef, pointKey]
+    );
+    return rows.length ? rows[0] : null;
+  } catch {
+    return null;
+  } finally {
+    connection.release();
+  }
+}
+
 /** 按 id 取单条应付（供 requestPayout 计算按点幂等的 out_bill_no） */
 async function getObligation(id) {
   const connection = await getConnection();
@@ -423,6 +447,7 @@ module.exports = {
   closeByNotify,
   recordTransferIssued,
   getObligation,
+  getObligationByPoint,
   summarize,
   BIZ_TYPES,
   CHANNEL_XIAOYI,

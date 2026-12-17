@@ -212,13 +212,16 @@ async function issuePending(params) {
   try {
     const brand = Number(brandTenantId);
     const clause = brand > 0 ? ' AND brand_tenant_id = ?' : '';
-    const args = brand > 0 ? [brand, Number(limit)] : [Number(limit)];
+    const args = brand > 0 ? [brand] : [];
+    // mysql2 的 prepared execute 在该 MySQL 版本下不支持 LIMIT ?（ER_WRONG_ARGUMENTS），
+    // 故把 limit 做整数钳制后内联；值来自 CLI，非用户字符串，无注入面。
+    const safeLimit = Math.min(Math.max(Math.floor(Number(limit)) || 50, 1), 500);
     const [rows] = await connection.execute(
       `SELECT biz_type, biz_ref, point_key FROM payout_obligations
        WHERE status = ? AND payout_channel = ?
          AND ((authorization_id IS NOT NULL AND authorization_id <> '')
               OR (worker_openid IS NOT NULL AND worker_openid <> ''))${clause}
-       ORDER BY id ASC LIMIT ?`,
+       ORDER BY id ASC LIMIT ${safeLimit}`,
       [Ledger.STATUS.PAYABLE, Ledger.CHANNEL_XIAOYI, ...args]
     );
     candidates = rows || [];

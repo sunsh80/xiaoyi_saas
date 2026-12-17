@@ -32,7 +32,7 @@ const connection = {
     if (sql.includes('SELECT out_bill_no, state, dry_run FROM payout_orders')) {
       return [autoOrders.filter(o => o.request_no === params[0]), []];
     }
-    if (sql.includes('FROM payout_obligations') && sql.includes('LIMIT ?')) {
+    if (sql.includes('FROM payout_obligations') && sql.includes('ORDER BY id ASC LIMIT ')) {
       return [pendingRows, []];
     }
     return [[], []];

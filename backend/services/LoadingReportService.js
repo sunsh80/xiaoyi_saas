@@ -85,6 +85,9 @@ class LoadingReportService {
       is_loading: true,
       // 站点级：逐点上报表识（OpenAPI StopPoint.id）；订单级装卸无站点时为 null，SaaS 侧兼容。
       stop_point_id: order.stop_point_id || null,
+      // 逐点点类型（资金链审查 §4 ①）：同站点 pickup/delivery 靠它精确关账与推 identity；
+      // 存量订单级装卸无该列时为 null，SaaS 侧按单点口径兼容。
+      point_kind: order.point_kind || null,
       completed_at: this._beijingNow(),
       evidence_urls: Array.isArray(evidenceUrls)
         ? evidenceUrls.slice(0, 9)

@@ -90,6 +90,11 @@ ThirdPartyOrderCreate:
       type: integer
       description: 站点级装卸的停靠点 ID（对应 wuliu-saas OpenAPI StopPoint.id）。一票多单时每点一张作业单，third_party_order_no 含该 ID 仅作幂等键，跨系统站点语义以此字段为准。无站点（订单级装卸）时可缺省
       example: 51
+    point_kind:
+      type: string
+      enum: [pickup, delivery]
+      description: 逐点装卸点类型（与 SaaS loading_fee_points.point_kind 同源）。同一 stop_point_id 可同时有装货点与卸货点，third_party_order_no 含该类型避免撞幂等键；完单回传原样带回，SaaS 据此精确关账与推 identity。存量订单级装卸可缺省
+      example: pickup
 
 ThirdPartyOrder:
   type: object
@@ -127,6 +132,17 @@ ThirdPartyOrder:
       type: boolean
       description: 是否需要装卸服务（与 ThirdPartyOrderCreate 同名字段）
       example: true
+    stop_point_id:
+      type: integer
+      nullable: true
+      description: 站点级装卸停靠点 ID（同源 ThirdPartyOrderCreate）
+      example: 51
+    point_kind:
+      type: string
+      enum: [pickup, delivery]
+      nullable: true
+      description: 逐点装卸点类型（同源 ThirdPartyOrderCreate），存量订单级装卸为 null
+      example: delivery
     callback_url:
       type: string
       example: "https://third-party.com/callback/order"

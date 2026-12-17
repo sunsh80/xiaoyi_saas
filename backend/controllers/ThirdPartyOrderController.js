@@ -2,6 +2,7 @@
 
 const Order = require('../models/Order');
 const CallbackService = require('../services/CallbackService');
+const { normalizePointKind } = require('../utils/pointKind');
 
 /**
  * 站点级装卸：把第三方传入的 stop_point_id 归一为 OpenAPI StopPoint.id（正整数）。
@@ -39,11 +40,14 @@ class ThirdPartyOrderController {
         notes,
         callback_url,
         is_loading,
-        stop_point_id
+        stop_point_id,
+        point_kind
       } = req.body;
 
       // 站点级装卸：幂等键 third_party_order_no 已含站点 ID，跨系统站点语义以本字段为准。
       const normalizedStopPointId = normalizeStopPointId(stop_point_id);
+      // 逐点点类型：与 SaaS loading_fee_points.point_kind 同源，脏值落 null（存量订单级装卸兼容）。
+      const normalizedPointKind = normalizePointKind(point_kind);
 
       const tenantCode = req.tenantCode;
       const platform = req.thirdPartyPlatform;
@@ -97,6 +101,7 @@ class ThirdPartyOrderController {
         callback_url: callback_url || platform.callback_url || null,
         is_loading: is_loading === true || is_loading === 1 ? 1 : 0,
         stop_point_id: normalizedStopPointId,
+        point_kind: normalizedPointKind,
         created_by: null
       };
 

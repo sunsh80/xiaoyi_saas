@@ -45,6 +45,117 @@ paths:
                     type: string
                     example: "支付回调处理成功"
 
+  /v1/payments/wechat/transfer-notify:
+    post:
+      summary: 微信商家转账回执通知
+      description: 接收 MCHTRANSFER.BILL.FINISHED 加密回调，解密后按 out_bill_no 关闭发放单。地址必须与支付回调分开。
+      tags:
+        - Payments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - resource
+              properties:
+                event_type:
+                  type: string
+                  example: MCHTRANSFER.BILL.FINISHED
+                resource:
+                  type: object
+                  description: AEAD_AES_256_GCM 加密资源
+      responses:
+        '200':
+          description: 回执处理成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code:
+                    type: string
+                    example: SUCCESS
+        '500':
+          description: 解密或关账失败，等待微信重试
+
+  /v1/payouts/requests:
+    post:
+      summary: 发放演练请求（dry_run）
+      description: 按点生成发放单并回放微信转账请求体，X1 阶段不调用微信、不碰真钱。
+      tags:
+        - Payments
+      security:
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - request_no
+                - obligation_id
+                - receiver
+              properties:
+                request_no:
+                  type: string
+                  description: 幂等键，同键同参回放
+                obligation_id:
+                  type: integer
+                receiver:
+                  type: object
+                  properties:
+                    type:
+                      type: string
+                      enum: [authorization_id, openid]
+                    ref:
+                      type: string
+      responses:
+        '200':
+          description: 演练成功（含回放的微信请求体）
+        '401':
+          description: API Key 无效
+
+  /v1/webhook/incoming/saas/payable:
+    post:
+      summary: SaaS 应付/冲销通知
+      description: HMAC-SHA256 对称验签；event_type=order.loading.payable 落应付单，order.loading.payable.void 冲销。
+      tags:
+        - Payments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - event_type
+              properties:
+                event_type:
+                  type: string
+                  enum: [order.loading.payable, order.loading.payable.void]
+                data:
+                  type: object
+                  properties:
+                    biz_type:
+                      type: string
+                      example: loading_fee
+                    biz_ref:
+                      type: string
+                    point_key:
+                      type: string
+                    amount:
+                      type: number
+                    brand_tenant_id:
+                      type: integer
+      responses:
+        '200':
+          description: 已接收
+        '401':
+          description: 签名无效
+
   /v1/payments/wechat/notify:
     post:
       summary: 微信支付回调通知

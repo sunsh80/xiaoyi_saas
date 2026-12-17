@@ -110,6 +110,12 @@ paths:
     $ref: './paths/payments.yaml#/paths/~1payments~1callback'
   /v1/payments/wechat/notify:
     $ref: './paths/payments.yaml#/paths/~1v1~1payments~1wechat~1notify'
+  /v1/payments/wechat/transfer-notify:
+    $ref: './paths/payments.yaml#/paths/~1v1~1payments~1wechat~1transfer-notify'
+  /v1/payouts/requests:
+    $ref: './paths/payments.yaml#/paths/~1v1~1payouts~1requests'
+  /v1/webhook/incoming/saas/payable:
+    $ref: './paths/payments.yaml#/paths/~1v1~1webhook~1incoming~1saas~1payable'
 
   # ---- AdminFinance (8 已有 + 5 骨架) ----
   /admin/withdrawals:

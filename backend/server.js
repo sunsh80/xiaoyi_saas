@@ -79,7 +79,11 @@ app.use('/tenant-admin', express.static(path.join(__dirname, '../tenant-admin'))
 app.use('/tenant-admin/assets', express.static(path.join(__dirname, '../tenant-admin/assets')));
 
 // 解析 JSON 请求体
-app.use(express.json({ limit: '10mb' }));
+// 保留原始请求体供 HMAC 通知验签使用（JSON.stringify(req.body) 重建的字符串不可靠）
+app.use(express.json({
+  limit: '10mb',
+  verify: (req, res, buf) => { req.rawBody = buf.toString('utf8'); }
+}));
 app.use(express.urlencoded({ extended: true }));
 
 // 微信支付回调需要 raw body 解析（在 JSON 解析之后注册）

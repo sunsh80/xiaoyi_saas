@@ -1,0 +1,170 @@
+// backend/controllers/MchTransferController.js
+/**
+ * 小蚁侧商家转账入口（P2-6d X1）
+ *
+ * 三个端点：
+ *   ① transferNotify  —— 微信 MCHTRANSFER.BILL.FINISHED 回执（APIv3 解密后按 out_bill_no 关账）；
+ *   ② receivePayable  —— SaaS 侧「应付小蚁 / 冲销」通知（HMAC 对称校验，落通用应付账本）；
+ *   ③ requestPayout   —— 发放演练入口（apiKeyAuth 保护，dry_run 不调用微信）。
+ *
+ * 红线：
+ *   · 转账回执地址与支付回调分开；解密失败必须回非 2xx 让微信重试（SaaS 990038 事故）；
+ *   · 未验签 / 配置缺失 / 通道非 xiaoyi 一律 fail-closed；
+ *   · 幂等只认 request_no / out_bill_no，SYSTEM_ERROR 不换号；
+ *   · 密钥与 PII 不打印、不进日志。
+ */
+'use strict';
+
+const {
+  decryptCallbackResource,
+  verifyIncomingHmac,
+} = require('../utils/mchTransferCrypto');
+const MchTransferService = require('../services/MchTransferService');
+const PayoutLedgerService = require('../services/PayoutLedgerService');
+
+class MchTransferController {
+  /** 微信商家转账回执（无需鉴权，靠 APIv3 解密与 out_bill_no 匹配） */
+  static async transferNotify(req, res) {
+    try {
+      const body = req.body || {};
+      const resource = body.resource;
+      if (!resource || !resource.ciphertext) {
+        return res.status(400).json({ code: 'FAIL', message: '回调数据不完整' });
+      }
+      // 多候选密钥试解：APIv3 密钥可能分布在 WECHAT_API_V3_KEY / WECHAT_API_KEY
+      // （与 SaaS wechatTransferNotify 的既有兜底口径一致）。
+      const candidates = [process.env.WECHAT_API_V3_KEY, process.env.WECHAT_API_KEY].filter(Boolean);
+      const payload = decryptCallbackResource(resource, candidates);
+      if (!payload) {
+        console.error('MchTransferController.transferNotify error: 回调解密失败');
+        return res.status(500).json({ code: 'FAIL', message: '回调解密失败' });
+      }
+      const closed = await PayoutLedgerService.closeByNotify(payload);
+      if (!closed.ok) {
+        console.error('MchTransferController.transferNotify error: 关账失败', closed.code);
+        return res.status(closed.status || 500).json({ code: 'FAIL', message: closed.code });
+      }
+      return res.status(200).json({ code: 'SUCCESS', message: 'OK' });
+    } catch (error) {
+      console.error('MchTransferController.transferNotify error:', error);
+      return res.status(500).json({ code: 'FAIL', message: '服务器内部错误' });
+    }
+  }
+
+  /** SaaS 应付/冲销通知（HMAC-SHA256 对称，与 SaaS xiaoyiLoadingCompleted 同款） */
+  static async receivePayable(req, res) {
+    try {
+      const rawBody = typeof req.rawBody === 'string' ? req.rawBody : JSON.stringify(req.body || {});
+      const valid = verifyIncomingHmac(
+        process.env.XIAOYI_WEBHOOK_SECRET,
+        req.headers['x-timestamp'],
+        req.headers['x-signature'],
+        rawBody
+      );
+      if (!valid) {
+        return res.status(401).json({ success: false, error: 'INVALID_SIGNATURE' });
+      }
+      const payload = req.body || {};
+      const data = payload.data && typeof payload.data === 'object' ? payload.data : payload;
+      const eventType = payload.event_type || data.event_type || '';
+      if (eventType === 'order.loading.payable.void') {
+        const voided = await PayoutLedgerService.voidObligation({
+          bizType: data.biz_type || 'loading_fee',
+          bizRef: data.biz_ref,
+          pointKey: data.point_key,
+        });
+        // voidObligation 的 status 是账本状态（void），不是 HTTP 状态码，不能混用
+        return res.status(voided.ok ? 200 : (Number(voided.status) || 500)).json({ success: voided.ok, ...voided });
+      }
+      if (eventType !== 'order.loading.payable') {
+        return res.status(400).json({ success: false, error: 'UNSUPPORTED_EVENT' });
+      }
+      const amountCents = MchTransferService.toCents(data.amount);
+      if (amountCents === null) {
+        return res.status(400).json({ success: false, error: 'INVALID_AMOUNT' });
+      }
+      const recorded = await PayoutLedgerService.recordObligation({
+        bizType: data.biz_type || 'loading_fee',
+        bizRef: data.biz_ref,
+        pointKey: data.point_key,
+        workerUserId: data.worker_user_id || null,
+        workerOpenid: data.worker_openid || null,
+        authorizationId: data.authorization_id || null,
+        amountCents,
+        brandTenantId: data.brand_tenant_id,
+        payoutChannel: data.payout_channel || 'xiaoyi',
+        sourceEventId: data.source_event_id || null,
+      });
+      // recordObligation 的 status 是账本状态（payable），不是 HTTP 状态码
+      return res.status(recorded.ok ? 201 : (Number(recorded.status) || 500)).json({ success: recorded.ok, ...recorded });
+    } catch (error) {
+      console.error('MchTransferController.receivePayable error:', error);
+      return res.status(500).json({ success: false, error: 'INTERNAL_ERROR' });
+    }
+  }
+
+  /** 发放演练入口：按点生成发放单 + dry_run 回放微信请求体（apiKeyAuth 保护） */
+  static async requestPayout(req, res) {
+    try {
+      const { request_no, obligation_id, receiver } = req.body || {};
+      if (!request_no || !obligation_id || !receiver || !receiver.type || !receiver.ref) {
+        return res.status(400).json({ success: false, error: 'MISSING_OR_INVALID_PARAMS' });
+      }
+      const obligation = await PayoutLedgerService.getObligation(obligation_id);
+      if (!obligation) {
+        return res.status(404).json({ success: false, error: 'OBLIGATION_NOT_FOUND' });
+      }
+      if (obligation.payout_channel !== PayoutLedgerService.CHANNEL_XIAOYI) {
+        return res.status(403).json({ success: false, error: 'CHANNEL_NOT_ENABLED' });
+      }
+      const outBillNo = MchTransferService.resolveOutBillNo({
+        bizType: obligation.biz_type,
+        bizRef: obligation.biz_ref,
+        pointKey: obligation.point_key,
+      });
+      if (!outBillNo) {
+        return res.status(400).json({ success: false, error: 'OUT_BILL_NO_UNAVAILABLE' });
+      }
+      const created = await PayoutLedgerService.createPayoutOrder({
+        requestNo: request_no,
+        outBillNo,
+        obligationIds: [obligation_id],
+        amountCents: Number(obligation.amount_cents),
+        brandTenantId: Number(obligation.brand_tenant_id),
+        receiver,
+        payoutChannel: obligation.payout_channel,
+      });
+      if (!created.ok) {
+        return res.status(created.status || 500).json({ success: false, ...created });
+      }
+      const transfer = await MchTransferService.executeTransfer({
+        brandTenantId: Number(obligation.brand_tenant_id),
+        outBillNo,
+        amountCents: Number(obligation.amount_cents),
+        receiver,
+      });
+      if (!transfer.ok) {
+        // 发放单已 claim，不回滚：SYSTEM_ERROR 用原 out_bill_no 重试（禁止换号）
+        return res.status(transfer.status || 502).json({
+          success: false,
+          request_no,
+          out_bill_no: outBillNo,
+          ...transfer,
+        });
+      }
+      return res.status(200).json({
+        success: true,
+        request_no,
+        out_bill_no: outBillNo,
+        duplicate: !!created.duplicate,
+        dry_run: true,
+        requestBody: transfer.requestBody || null,
+      });
+    } catch (error) {
+      console.error('MchTransferController.requestPayout error:', error);
+      return res.status(500).json({ success: false, error: 'INTERNAL_ERROR' });
+    }
+  }
+}
+
+module.exports = MchTransferController;

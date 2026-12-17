@@ -40,6 +40,10 @@ const { issuePending } = require('../backend/services/PayoutIssuanceService');
   for (const item of r.results) {
     if (!item.ok) console.error(`  FAIL ${item.out_bill_no || '-'} ${item.code}`);
   }
+  // CLI 运行后必须显式结束连接池（与 reconcile-mch-payouts.js 同款坑）
+  const { getTenantConnection } = require('../backend/middleware/tenant');
+  const pool = getTenantConnection('global');
+  if (typeof pool.end === 'function') await pool.end();
   if (r.failed > 0) process.exit(1);
 })().catch(e => {
   console.error('补偿执行异常：', e.message);

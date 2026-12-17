@@ -112,6 +112,9 @@ const args = BRAND === null ? [] : [BRAND];
   }
   const failed = checks.filter(c => !c.ok);
   console.log(`\n对账结果：${checks.length - failed.length}/${checks.length} 零误差`);
+  // CLI 运行后必须显式结束 mysql2 连接池，否则空闲连接保活导致进程不退出
+  // （生产首次真实库对账曾挂起 8m+，ssh 会话卡在 tail 缓冲）。
+  if (!STUB && typeof pool.end === 'function') await pool.end();
   if (failed.length) process.exit(1);
 })().catch(e => {
   console.error('对账失败：', e.message);

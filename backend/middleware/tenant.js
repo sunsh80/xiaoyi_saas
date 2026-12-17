@@ -41,12 +41,15 @@ async function tenantMiddleware(req, res, next) {
   //   微信服务端回调不带 x-tenant-code，且经公网 nginx 转发时 Host=api.ifyes.top
   //   会被下方「从子域名推导 tenant_code」取成 'api' 而 404；此端点靠 APIv3
   //   回执解密 + out_bill_no 关账识别业务，不需要租户上下文（X3 公网回执前置）。
+  // GET /v1/evidence/<token>: 凭证签名 URL 自带 HMAC + exp，<img src> 无法带租户头；
+  //   只豁免 GET 读取，上传 POST 仍走完整租户/JWT 鉴权（T10/T11）。
   if (req.originalUrl.startsWith('/auth/') ||
       req.originalUrl.startsWith('/admin/') ||
       req.originalUrl.startsWith('/images/') ||
       req.originalUrl === '/payments/callback' ||
       req.originalUrl.includes('/v1/webhook/incoming/') ||
-      req.originalUrl.includes('/v1/payments/wechat/transfer-notify')) {
+      req.originalUrl.includes('/v1/payments/wechat/transfer-notify') ||
+      (req.method === 'GET' && req.originalUrl.includes('/v1/evidence/'))) {
     return next();
   }
 

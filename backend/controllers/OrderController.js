@@ -257,6 +257,11 @@ class OrderController {
     try {
       const { id } = req.params;
       const tenantCode = req.tenantCode;
+      // T10/T11：完单时带上工人上传的装卸凭证；白名单校验，绝不把 body 原样透传给上报。
+      const EvidenceService = require('../services/EvidenceService');
+      const evidenceUrls = EvidenceService.normalizeEvidenceUrls(
+        req.body && req.body.evidence_urls
+      );
 
       const order = await Order.findById(id, tenantCode);
       // 同 startOrder：跨租户抢单的 worker 以「自己是接单人」为准，不再用租户相同拦截。
@@ -279,7 +284,7 @@ class OrderController {
       // 上报服务内部已落 outgoing 日志（IncomingWebhookLog platform_code=xiaoyi_outbound），可事后补报。
       if (order.source === 'third_party' && order.is_loading) {
         const LoadingReportService = require('../services/LoadingReportService');
-        LoadingReportService.reportCompleted(order, []).catch(reportErr => {
+        LoadingReportService.reportCompleted(order, evidenceUrls).catch(reportErr => {
           console.error('OrderController.completeOrder report error:', reportErr.message);
         });
       }

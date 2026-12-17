@@ -12,6 +12,7 @@ const OrderController = require('../controllers/OrderController');
 const FinanceController = require('../controllers/FinanceController');
 const ReferralController = require('../controllers/ReferralController');
 const MapController = require('../controllers/MapController');
+const EvidenceController = require('../controllers/EvidenceController');
 
 // 在 api.js 文件顶部 require 之后，路由定义之前
 console.log('[DEBUG] AuthController:', AuthController);
@@ -56,6 +57,13 @@ router.put('/orders/:id/start', OrderController.startOrder);
 router.put('/orders/:id/complete', OrderController.completeOrder);
 router.put('/orders/:id/cancel', OrderController.cancelOrder);
 router.put('/orders/:id', OrderController.updateOrder);
+
+// ======================
+// 装卸凭证 API（T10/T11）
+// ======================
+// 上传走工人 JWT（tenantMiddleware）；读取靠签名 URL，tenant.js 只豁免 GET /v1/evidence/*
+router.post('/v1/evidence/upload', EvidenceController.upload);
+router.get('/v1/evidence/:token', EvidenceController.serve);
 
 // ======================
 // 地图服务 API

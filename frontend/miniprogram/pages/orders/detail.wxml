@@ -99,6 +99,22 @@
           <text class="btn-text large-bold-text">开始处理</text>
         </button>
         
+        <!-- T10/T11 装卸凭证（复用 WMS 司机端交互：拍照 / 扫码，选填） -->
+        <view wx:if="{{order.status === 'in_progress' && userRole === 'worker' && order.assignee_user_id == userInfo.id}}" class="evidence-section">
+          <view class="evidence-title">装卸凭证（选填，无凭证也可完单）</view>
+          <view class="evidence-actions">
+            <button class="evidence-btn" bind:tap="takeEvidencePhoto" catch:tap="stopPropagation">📷 拍照凭证</button>
+            <button class="evidence-btn" bind:tap="scanEvidenceQR" catch:tap="stopPropagation">🔍 扫码凭证</button>
+          </view>
+          <view wx:if="{{evidenceItems.length > 0}}" class="evidence-list">
+            <view wx:for="{{evidenceItems}}" wx:key="url" class="evidence-item">
+              <image wx:if="{{item.kind === 'image'}}" src="{{item.displayUrl}}" class="evidence-thumb" mode="aspectFill"></image>
+              <text wx:else class="evidence-qr">{{item.label}}</text>
+              <text class="evidence-remove" data-url="{{item.url}}" bind:tap="removeEvidence">删除</text>
+            </view>
+          </view>
+        </view>
+
         <!-- 完成订单按钮 -->
         <button wx:elif="{{order.status === 'in_progress' && userRole === 'worker' && order.assignee_user_id == userInfo.id}}" 
                 class="btn-large btn-warning complete-btn" 

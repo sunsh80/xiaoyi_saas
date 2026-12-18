@@ -107,6 +107,11 @@ test('P7 静态只读纪律：无写库、无关开关、无微信调用', () =>
   assert.doesNotMatch(SRC, /MchTransferService|PayoutIssuanceService/, '不得 require 出金服务');
   assert.match(SRC, /process\.exitCode\s*=\s*ready\s*\?\s*0\s*:\s*1/, 'ready 决定退出码');
   assert.match(SRC, /不写库、不改配置、不关 dry_run、不打开 XIAOYI_PAYOUT_REAL、不调用微信/, '只读纪律写入头注释');
+  // 生产依赖只在 backend/node_modules，脚本必须显式锚定，否则真实模式 require 失败
+  assert.match(SRC, /createRequire\(\s*path\.join\(__dirname, '\.\.', 'backend', 'package\.json'\)/);
+  assert.match(SRC, /backendRequire\('dotenv'\)\.config/);
+  assert.match(SRC, /backendRequire\('mysql2\/promise'\)/);
+  assert.doesNotMatch(SRC, /^\s*const mysql = require\('mysql2\/promise'\);/m);
 });
 
 test('P8 静态契约：①②④ 三项人工项与 ack 开关成对存在', () => {

@@ -123,8 +123,12 @@ function makeStub(caseName) {
 }
 
 async function makeRealSource() {
-  require('dotenv').config({ path: path.join(__dirname, '..', 'backend', '.env') });
-  const mysql = require('mysql2/promise');
+  // 依赖装在 backend/node_modules（PM2 exec cwd 也是 backend），脚本却在 scripts/ 下，
+  // 常规 require 向上找不到；用 createRequire 锚到 backend/package.json，零新依赖。
+  const backendRequire = require('node:module').createRequire(
+    path.join(__dirname, '..', 'backend', 'package.json'));
+  backendRequire('dotenv').config({ path: path.join(__dirname, '..', 'backend', '.env') });
+  const mysql = backendRequire('mysql2/promise');
   const pool = mysql.createPool({
     host: process.env.DB_HOST || '127.0.0.1',
     port: Number(process.env.DB_PORT || 3306),
@@ -272,6 +276,7 @@ async function main() {
 }
 
 main().catch(e => {
-  console.error(`PREFLIGHT_ERROR ${e.message}`);
+  const msg = e && e.message ? e.message : String(e);
+  console.error(`PREFLIGHT_ERROR ${msg}（DB 不可达/依赖缺失时属预期，脚本未改动任何状态）`);
   process.exitCode = 2;
 });

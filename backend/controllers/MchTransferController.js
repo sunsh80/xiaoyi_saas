@@ -30,6 +30,7 @@ const {
 const MchTransferService = require('../services/MchTransferService');
 const PayoutLedgerService = require('../services/PayoutLedgerService');
 const PayoutDispatchQueue = require('../services/PayoutDispatchQueue');
+const SaasPayoutNotifier = require('../services/webhook/SaasPayoutNotifier');
 
 class MchTransferController {
   /** 微信商家转账回执（无需鉴权，靠 APIv3 解密与 out_bill_no 匹配） */
@@ -52,6 +53,16 @@ class MchTransferController {
       if (!closed.ok) {
         console.error('MchTransferController.transferNotify error: 关账失败', closed.code);
         return res.status(closed.status || 500).json({ code: 'FAIL', message: closed.code });
+      }
+      // ③ 已付事实出站回写 SaaS：ACK 之后 fire-and-forget，微信回执 RT 不含出站 RT；
+      // 出站失败写 payout_audit 留痕，由小蚁对账 ⑦ 段发现并补偿，不回滚已关账状态。
+      if (closed.state === 'success' && closed.pointKeys && closed.pointKeys.length) {
+        SaasPayoutNotifier.notifyPaid({
+          outBillNo: closed.outBillNo,
+          pointKeys: closed.pointKeys,
+        }).catch(err => {
+          console.error('MchTransferController.transferNotify: paid notify 异常（由对账补偿）', err.message);
+        });
       }
       return res.status(200).json({ code: 'SUCCESS', message: 'OK' });
     } catch (error) {

@@ -330,6 +330,17 @@ async function closeByNotify(payload) {
       `UPDATE payout_orders SET state = ?, notify_payload = ? WHERE id = ?`,
       [nextState, JSON.stringify({ out_bill_no, state, transfer_bill_no: transfer_bill_no || '' }), order.id]
     );
+    // ③ 已付事实出站：关账时把已付点的 point_key 取出来，交给调用方在 ACK 后推给 SaaS。
+    // 只查、不发、不改变事务边界 —— 出站失败绝不回滚已关账的 paid 状态。
+    let pointKeys = [];
+    if (ids.length && isSuccess) {
+      const keyMarks = ids.map(() => '?').join(',');
+      const [keyRows] = await connection.execute(
+        'SELECT point_key FROM payout_obligations WHERE id IN (' + keyMarks + ')',
+        ids
+      );
+      pointKeys = keyRows.map(r => r.point_key).filter(Boolean);
+    }
     if (ids.length && (isSuccess || isTerminalFailure)) {
       const marks = ids.map(() => '?').join(',');
       const sql = 'UPDATE payout_obligations SET status = ? WHERE id IN (' + marks + ')';
@@ -337,10 +348,13 @@ async function closeByNotify(payload) {
     }
     await writeAudit(connection, 'order.close', {
       requestNo: null, outBillNo: out_bill_no,
-      pointKeys: [], detail: `state=${state}, next=${nextState}, transfer_bill_no=${transfer_bill_no || ''}`,
+      pointKeys, detail: `state=${state}, next=${nextState}, transfer_bill_no=${transfer_bill_no || ''}`,
     });
     await connection.commit();
-    return { ok: true, state: nextState, pending: !isSuccess && !isTerminalFailure };
+    return {
+      ok: true, state: nextState, pending: !isSuccess && !isTerminalFailure,
+      outBillNo: out_bill_no, pointKeys,
+    };
   } catch (e) {
     try { await connection.rollback(); } catch { /* 已回滚 */ }
     return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };

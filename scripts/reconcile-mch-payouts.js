@@ -61,8 +61,12 @@ const args = BRAND === null ? [] : [BRAND];
     const [orders] = await connection.execute(
       `SELECT state, dry_run, brand_tenant_id, COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total
        FROM payout_orders WHERE 1 = 1${brandClause} GROUP BY state, dry_run, brand_tenant_id`, args);
-    const [audits] = await connection.execute(
+    const [auditGroups] = await connection.execute(
       `SELECT event_type, COUNT(*) AS n FROM payout_audit GROUP BY event_type`, []);
+    const [notifyAudits] = await connection.execute(
+      `SELECT event_type, point_keys FROM payout_audit
+       WHERE event_type IN ('order.close', 'order.paid-notify', 'order.paid-notify-fail')`, []);
+    const audits = auditGroups;
     const [pending] = await connection.execute(
       `SELECT COUNT(*) AS n FROM payout_obligations
        WHERE status = 'payable' AND payout_channel = 'xiaoyi'${brandClause}
@@ -102,6 +106,21 @@ const args = BRAND === null ? [] : [BRAND];
       name: '⑥ 已绑身份未发放（应为 0，非 0 走 issuePending 补偿）',
       ok: pendingCount === 0,
       detail: `pending=${pendingCount}`,
+    });
+    // ⑦ ③ 已付事实出站：每条带点键的 success 关账都必须有成功出站留痕，
+    // 否则 SaaS xiaoyi_payable_legs 永远停在 payable（P0-2 跨侧账实不符）。
+    const parseKeys = raw => {
+      try { return JSON.parse(raw || '[]'); } catch { return []; }
+    };
+    const closesWithKeys = notifyAudits.filter(
+      a => a.event_type === 'order.close' && parseKeys(a.point_keys).length > 0
+    ).length;
+    const notified = notifyAudits.filter(a => a.event_type === 'order.paid-notify').length;
+    const notifyFails = notifyAudits.filter(a => a.event_type === 'order.paid-notify-fail').length;
+    checks.push({
+      name: '⑦ 已付关账均有成功出站回写留痕',
+      ok: closesWithKeys === notified,
+      detail: `close=${closesWithKeys}, notified=${notified}, failed=${notifyFails}`,
     });
   } finally {
     connection.release();

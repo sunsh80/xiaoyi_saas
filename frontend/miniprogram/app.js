@@ -1,5 +1,7 @@
 // 小蚁搬运小程序全局逻辑
 
+const config = require('./utils/config.js');
+
 App({
   globalData: {
     userInfo: null,
@@ -13,8 +15,18 @@ App({
     // 小程序启动时执行的初始化逻辑
     console.log('小蚁搬运小程序启动');
 
-    // 设置默认 API 基础 URL
-    this.setBaseUrl('http://localhost:4000'); // 根据修改后的后端地址设置
+    // API 基址由 utils/config.js 按 envVersion 三态解析；正式版强制 HTTPS，异常不回落 localhost
+    try {
+      this.setBaseUrl(config.getApiBaseUrl());
+    } catch (err) {
+      // fail-closed：不设 baseUrl、不静默打本机端口，明确暴露配置缺口
+      console.error('[app] API 基址初始化失败', err);
+      wx.showModal({
+        title: '接口地址未就绪',
+        content: (err && err.message) || '请联系管理员配置生产接口地址',
+        showCancel: false
+      });
+    }
 
     // 尝试从本地存储恢复租户代码
     const storedTenantCode = wx.getStorageSync('tenantCode');

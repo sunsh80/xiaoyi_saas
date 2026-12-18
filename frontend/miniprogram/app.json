@@ -13,7 +13,8 @@
     "pages/map/address-selector",
     "pages/auth/register-type/register-type",
     "pages/auth/tenant-register/tenant-register",
-    "pages/auth/worker-register/worker-register"
+    "pages/auth/worker-register/worker-register",
+    "pages/auth/payout-authorization/payout-authorization"
   ],
   "window": {
     "backgroundTextStyle": "light",

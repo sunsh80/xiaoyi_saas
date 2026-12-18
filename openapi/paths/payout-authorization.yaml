@@ -1,0 +1,112 @@
+# ============================================================
+# 免确认收款授权路径（A2 甲，4 端点）
+# 模块: payout-authorization
+# ============================================================
+
+paths:
+  /v1/payout-authorizations:
+    post:
+      operationId: createPayoutAuthorization
+      summary: 发起免确认收款授权
+      description: 按登录工人与服务端品牌租户生成商户侧授权单号，调微信发起免确认收款授权，返回 package_info 供小程序调起授权页。不接受前端 openid 或商户号。
+      tags:
+        - PayoutAuthorization
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 授权申请已受理或已生效
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  out_authorization_no:
+                    type: string
+                  state:
+                    type: string
+                    example: WAIT_USER_CONFIRM
+                  package_info:
+                    type: string
+                    description: wx.requestMerchantTransfer 的 package 参数
+                  mch_id:
+                    type: string
+                  app_id:
+                    type: string
+        '401':
+          description: 未登录
+        '403':
+          description: 非工人角色或通道不匹配
+
+  /v1/payout-authorizations/confirm:
+    post:
+      operationId: confirmPayoutAuthorization
+      summary: 核实并落库免确认收款授权结果
+      description: 主动查微信商户单号查询授权结果接口，仅 state=TAKING_EFFECT 且 authorization_id 非空才持久化。不信任回调明文。
+      tags:
+        - PayoutAuthorization
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 授权已生效
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  authorization_id:
+                    type: string
+                  state:
+                    type: string
+                    example: TAKING_EFFECT
+        '409':
+          description: 授权尚未生效
+
+  /v1/payout-authorizations/state:
+    get:
+      operationId: getPayoutAuthorizationState
+      summary: 查询本地免确认收款授权状态
+      tags:
+        - PayoutAuthorization
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 本地授权状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  state:
+                    type: string
+                    example: TAKING_EFFECT
+                  effective:
+                    type: boolean
+
+  /v1/payments/wechat/authorization-notify:
+    post:
+      operationId: wechatAuthorizationNotify
+      summary: 微信免确认收款授权结果通知
+      description: 官方 authorization_notify_url 必填地址。只 ACK 并写审计留痕，不解析回调明文、不落业务状态；生效与否以 confirm 端点的官方查询接口为准。
+      tags:
+        - PayoutAuthorization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: 已确认投递

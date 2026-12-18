@@ -31,6 +31,8 @@ const MchTransferService = require('../services/MchTransferService');
 const PayoutLedgerService = require('../services/PayoutLedgerService');
 const PayoutDispatchQueue = require('../services/PayoutDispatchQueue');
 const SaasPayoutNotifier = require('../services/webhook/SaasPayoutNotifier');
+const MchTransferAuthorizationService = require('../services/MchTransferAuthorizationService');
+const PayoutIssuedCloser = require('../services/PayoutIssuedCloser');
 
 class MchTransferController {
   /** 微信商家转账回执（无需鉴权，靠 APIv3 解密与 out_bill_no 匹配） */
@@ -98,13 +100,27 @@ class MchTransferController {
       }
       // X2b：该点完成回传后的 identity 更新（逐点独立，只补身份、不改金额/状态）。
       if (eventType === 'order.loading.payable.identity') {
+        // A2 甲：授权单号由小蚁侧授权表维护，SaaS 的 identity 通知通常不带该字段。
+        // 按 (brand, worker) 从本地已生效授权补齐，使 resolveReceiver 走免确认路径；
+        // 查不到则保持 null，由账本已绑的 openid 走路径内降级，绝不猜值。
+        let authorizationId = data.authorization_id || null;
+        if (!authorizationId && data.worker_user_id) {
+          try {
+            authorizationId = await MchTransferAuthorizationService.findActiveByWorker({
+              brandTenantId: MchTransferAuthorizationService.resolveBrandTenantId(),
+              workerUserId: data.worker_user_id,
+            });
+          } catch {
+            authorizationId = null;
+          }
+        }
         const bound = await PayoutLedgerService.bindObligationIdentity({
           bizType: data.biz_type || 'loading_fee',
           bizRef: data.biz_ref,
           pointKey: data.point_key,
           workerUserId: data.worker_user_id || null,
           workerOpenid: data.worker_openid || null,
-          authorizationId: data.authorization_id || null,
+          authorizationId,
           sourceEventId: data.source_event_id || null,
         });
         const response = { success: bound.ok, ...bound };
@@ -211,20 +227,13 @@ class MchTransferController {
           ...transfer,
         });
       }
-      // X3 前置：真实出金成功后落微信单据号 + package_info 凭证（失败只告警，不回滚已发出的钱）。
+      // X3 前置：真实出金成功后落微信单据号 + package_info 凭证；
+      // A2 甲免确认端点无回执，由 PayoutIssuedCloser 同步关账 + 已付出站（失败只告警，不回滚）。
       if (!transfer.dry_run) {
         try {
-          const receipt = await PayoutLedgerService.recordTransferIssued({
-            outBillNo,
-            transferBillNo: transfer.transfer_bill_no,
-            packageInfo: transfer.package_info,
-            state: transfer.state,
-          });
-          if (!receipt.ok) {
-            console.error('MchTransferController.requestPayout error: 凭证落库失败', receipt.code);
-          }
-        } catch (receiptErr) {
-          console.error('MchTransferController.requestPayout error: 凭证落库异常', receiptErr.message);
+          await PayoutIssuedCloser.recordAndClose(transfer, outBillNo);
+        } catch (issuedErr) {
+          console.error('MchTransferController.requestPayout error: 凭证/关账异常', issuedErr.message);
         }
       }
       return res.status(200).json({

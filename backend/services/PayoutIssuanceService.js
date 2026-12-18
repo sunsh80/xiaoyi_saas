@@ -22,6 +22,7 @@
 const { getTenantConnection } = require('../middleware/tenant');
 const Ledger = require('./PayoutLedgerService');
 const Transfer = require('./MchTransferService');
+const PayoutIssuedCloser = require('./PayoutIssuedCloser');
 
 const AUTO_PREFIX = 'AUTO-';
 const AUDIT_ISSUED = 'payout.auto';
@@ -174,16 +175,11 @@ async function issueByObligation(params) {
       };
     }
     if (!transfer.dry_run) {
+      // A2 甲：免确认端点无回执，须同步关账 + 已付事实出站（内部告警留痕，绝不回滚）
       try {
-        await Ledger.recordTransferIssued({
-          outBillNo,
-          transferBillNo: transfer.transfer_bill_no,
-          packageInfo: transfer.package_info,
-          state: transfer.state,
-        });
+        await PayoutIssuedCloser.recordAndClose(transfer, outBillNo);
       } catch {
-        // 凭证落库失败只告警：钱已发出，不得因此回滚
-        console.error('PayoutIssuanceService: 凭证落库异常（不回滚已发出的钱）');
+        console.error('PayoutIssuanceService: 凭证/关账异常（不回滚已发出的钱）');
       }
     }
     await writeAutoAudit(AUDIT_ISSUED, outBillNo, requestNo,

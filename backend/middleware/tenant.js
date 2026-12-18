@@ -49,6 +49,8 @@ async function tenantMiddleware(req, res, next) {
       req.originalUrl === '/payments/callback' ||
       req.originalUrl.includes('/v1/webhook/incoming/') ||
       req.originalUrl.includes('/v1/payments/wechat/transfer-notify') ||
+      req.originalUrl.includes('/v1/payments/wechat/authorization-notify') ||
+      req.originalUrl.includes('/v1/payout-authorizations') ||
       (req.method === 'GET' && req.originalUrl.includes('/v1/evidence/'))) {
     return next();
   }

@@ -39,7 +39,7 @@ const BRAND = BRAND_RAW && /^\d+$/.test(BRAND_RAW) ? Number(BRAND_RAW) : null;
 const STUB_CASE = valueOf('--stub-case') || 'ok';
 const STUB_CASES = new Set([
   'ok', 'no-config', 'missing-cert', 'no-v3key', 'local-notify', 'real-switch-on',
-  'bad-appid', 'inflight-dirty', 'authorization-ready', 'real-worker',
+  'bad-appid', 'inflight-dirty', 'authorization-ready', 'real-worker', 'auth-table-missing',
 ]);
 const ACK = {
   M1: has('--ack-appid-binding'),
@@ -71,13 +71,21 @@ function makeStub(caseName) {
   const users = [{ id: 2, role: 'worker', openid: 'oXiaoBanDengTest001' }];
   let obligations = [];
   let orders = [];
+  // A2 甲：payout_authorizations（迁移 010）。默认空表 = 表结构可用但尚无生效授权。
+  let authorizations = [];
+  let authTableAvailable = true;
 
   switch (caseName) {
     case 'no-config': config.length = 0; break;
     case 'missing-cert': files.clear(); break;
     case 'no-v3key': delete env.WECHAT_API_V3_KEY; break;
     case 'local-notify': config[0].transfer_notify_url = `http://127.0.0.1:3001${RECEIPT_PATH}`; break;
-    case 'real-switch-on': env.XIAOYI_PAYOUT_REAL = 'true'; config[0].dry_run = 0; break;
+    case 'real-switch-on':
+      // 开窗态夹具：前置齐全（双开关已开 + 已有一次真实工人授权生效）
+      env.XIAOYI_PAYOUT_REAL = 'true';
+      config[0].dry_run = 0;
+      authorizations = [{ state: 'TAKING_EFFECT', authorization_id: 'AUTH-REAL-001' }];
+      break;
     case 'bad-appid': config[0].app_id = 'bad'; config[0].mch_id = ''; break;
     case 'inflight-dirty':
       obligations = [{ status: 'claimed', authorization_id: null }];
@@ -85,6 +93,10 @@ function makeStub(caseName) {
       break;
     case 'authorization-ready':
       obligations = [{ status: 'payable', authorization_id: 'AUTH-REAL-001' }];
+      authorizations = [{ state: 'TAKING_EFFECT', authorization_id: 'AUTH-REAL-001' }];
+      break;
+    case 'auth-table-missing':
+      authTableAvailable = false;
       break;
     case 'real-worker':
       users.push({ id: 3, role: 'worker', openid: 'oRealWorkerOpenidXXXX' });
@@ -99,6 +111,10 @@ function makeStub(caseName) {
     q: async (sql, args = []) => {
       if (sql.includes('FROM wechat_mch_transfer_config')) {
         return config.filter(c => !BRAND || c.brand_tenant_id === (args[0] || BRAND));
+      }
+      if (sql.includes('FROM payout_authorizations')) {
+        if (!authTableAvailable) return [];
+        return count(authorizations, a => a.state === 'TAKING_EFFECT' && a.authorization_id);
       }
       if (sql.includes('authorization_id IS NOT NULL')) {
         return count(obligations, o => o.authorization_id);
@@ -219,11 +235,31 @@ async function main() {
       !STUB || STUB_CASES.has(STUB_CASE),
       STUB ? `stub-case=${STUB_CASE}` : 'real-mode');
 
+    // C9（A2 甲，迁移 010）：授权表可用 + 免确认端点分流契约正确。
+    // 只读纪律：端点分流用静态读源码判定，不 require 出金服务（避免加载私钥/HTTP 客户端）。
+    const svcPath = path.join(__dirname, '..', 'backend', 'services', 'MchTransferService.js');
+    let svcSrc = '';
+    try { svcSrc = fs.readFileSync(svcPath, 'utf8'); } catch { svcSrc = ''; }
+    const endpointSplitOk =
+      /URL_PATH_AUTHORIZED_TRANSFER\s*=\s*'\/v3\/fund-app\/mch-transfer\/transfer-bills\/transfer'/.test(svcSrc) &&
+      /function resolveTransferEndpoint\s*\(/.test(svcSrc) &&
+      /createSignature\(config\.privateKey,\s*method,\s*urlPath/.test(svcSrc);
+    let authTableRow = null;
+    try {
+      [authTableRow] = await src.q(
+        "SELECT COUNT(*) AS n FROM payout_authorizations WHERE state = 'TAKING_EFFECT' AND authorization_id IS NOT NULL AND authorization_id <> ''");
+    } catch { authTableRow = null; }
+    const authTableOk = !!authTableRow && authTableRow.n !== undefined;
+    const effectiveAuth = Number(authTableOk ? authTableRow.n : 0);
+    add('C9', '授权表可用且免确认端点分流契约正确',
+      authTableOk && endpointSplitOk && (!FOR_OPEN || effectiveAuth >= 1),
+      `effective_authorizations=${effectiveAuth} table=${authTableOk ? 'ok' : 'missing'} endpoint_split=${endpointSplitOk ? 'ok' : 'broken'}${FOR_OPEN ? ' forOpen要求>=1' : ''}`);
+
     add('M1', '① 小蚁 AppID 与商户号异主体绑定（微信商户平台两函）',
       false, `app_id=${active && active.app_id ? active.app_id : 'n/a'} -> mch_id=${active && active.mch_id ? active.mch_id : 'n/a'}（外部动作，代码不可判定）`,
       'manual', ACK.M1);
     add('M2', '② 小程序内免确认收款授权 authorization_id',
-      false, `authorization_id 非空应付单 ${authCount} 行（外部动作，代码不可判定）`,
+      false, `authorization_id 非空应付单 ${authCount} 行 / 生效授权 ${effectiveAuth} 条（外部动作，代码不可判定）`,
       'manual', ACK.M2);
     add('M3', '④ 真实工人收款人 + 小额验证',
       false, `worker 有效 openid ${workers} 个，其中测试值 ${testWorkers} 个（外部动作，代码不可判定）`,

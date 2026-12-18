@@ -1,0 +1,12 @@
+<view class="page">
+  <view class="card">
+    <view class="title">免确认收款授权</view>
+    <view class="desc">开通后，装卸作业完成并按点发放时无需每笔手动确认收款。</view>
+    <view class="status {{effective ? 'ok' : 'pending'}}">当前状态：{{state}}</view>
+    <view class="message">{{message}}</view>
+    <button class="btn primary" loading="{{loading}}" disabled="{{loading}}" bindtap="startAuthorization">
+      {{effective ? '重新申请授权' : '开通免确认收款'}}
+    </button>
+    <button class="btn" loading="{{loading}}" disabled="{{loading}}" bindtap="confirmAuthorization">查询授权结果</button>
+  </view>
+</view>

@@ -23,10 +23,18 @@ test('① 签名与 SaaS 侧对称：sha256=<hex> of HMAC(`${timestamp}.${rawBod
   const expected =
     'sha256=' + crypto.createHmac('sha256', 'sec').update(`${ts}.${raw}`).digest('hex');
   assert.strictEqual(N.buildSignature('sec', ts, raw), expected);
-  const saasHandler = fs.readFileSync(
-    path.resolve(ROOT, '..', '..', '战旗出行', 'wuliu-saas', 'backend/api/handlers/webhook/xiaoyiPayoutPaid.js'),
-    'utf8'
-  );
+  // 跨仓静态契约：本地开发布局与同机生产布局（/opt/xiaoyi-banyun + /opt/wuliu-saas）不同，
+  // 允许 SAAS_HANDLER_PATH 显式覆盖；候选全部落空必须 fail-closed，不得静默跳过。
+  const SAAS_HANDLER_REL = 'backend/api/handlers/webhook/xiaoyiPayoutPaid.js';
+  const saasHandlerCandidates = [
+    process.env.SAAS_HANDLER_PATH,
+    path.resolve(ROOT, '..', '..', '战旗出行', 'wuliu-saas', SAAS_HANDLER_REL),
+    path.resolve(ROOT, '..', 'wuliu-saas', SAAS_HANDLER_REL),
+    '/opt/wuliu-saas/' + SAAS_HANDLER_REL,
+  ].filter(Boolean);
+  const saasHandlerPath = saasHandlerCandidates.find(p => fs.existsSync(p));
+  assert.ok(saasHandlerPath, 'SaaS webhook handler 未找到，跨仓签名契约无法核实');
+  const saasHandler = fs.readFileSync(saasHandlerPath, 'utf8');
   assert.match(saasHandler, /update\(`\$\{timestamp\}\.\$\{rawBody\}`\)/);
   assert.match(saasHandler, /startsWith\('PAID-'\)/);
 });

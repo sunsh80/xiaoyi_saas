@@ -1,6 +1,6 @@
 {
-  "libVersion": "3.14.0",
-  "projectname": "small-ant-carrying",
+  "libVersion": "3.18.2",
+  "projectname": "%E5%B0%8F%E8%9A%81%E6%90%AC%E8%BF%90",
   "setting": {
     "urlCheck": false,
     "coverView": true,
@@ -9,6 +9,14 @@
     "preloadBackgroundData": false,
     "autoAudits": false,
     "showShadowRootInWxmlPanel": true,
-    "compileHotReLoad": true
+    "compileHotReLoad": true,
+    "useApiHook": true,
+    "useStaticServer": false,
+    "useLanDebug": false,
+    "showES6CompileOption": false,
+    "useGlassEaselForWxml": false,
+    "checkInvalidKey": true,
+    "ignoreDevUnusedFiles": true,
+    "bigPackageSizeSupport": false
   }
 }

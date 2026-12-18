@@ -29,11 +29,19 @@ function load(envVersion, opts = {}) {
 
 test.afterEach(() => { delete global.wx; });
 
-test('P1 develop：允许 http 本机联调，基址为 :4000', () => {
+test('P1 develop：改指公网 HTTPS，禁止明文，不回落 localhost', () => {
   const c = load('develop');
   assert.equal(c.getEnvVersion(), 'develop');
-  assert.equal(c.getApiBaseUrl(), 'http://localhost:4000');
-  assert.equal(c.allowsHttp(), true);
+  assert.equal(c.getApiBaseUrl(), 'https://api.ifyes.top/xy');
+  assert.equal(c.allowsHttp(), false);
+});
+
+test('P11 静态：三态基址统一公网 HTTPS，且配置内无 localhost 明文基址', () => {
+  const src = fs.readFileSync(CONFIG, 'utf8');
+  assert.match(src, /develop:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy', allowHttp: false \}/);
+  assert.match(src, /trial:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy', allowHttp: false \}/);
+  assert.match(src, /release:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy', allowHttp: false \}/);
+  assert.doesNotMatch(src, /apiBaseUrl:\s*'http:\/\/localhost:4000'/);
 });
 
 test('P2 trial：走公网 HTTPS，禁止明文', () => {

@@ -70,8 +70,9 @@ test('D5 预检 C6 格式判据接受新 appid，且夹具与发布口径一致'
   assert.doesNotMatch(pre, new RegExp(OLD_APPID));
 });
 
-test('D6 正式版/体验版仍走 nginx /xy/ 公网入口，不因换 AppID 改回裸地址', () => {
+test('D6 三态均走 nginx /xy/ 公网入口，不因换 AppID 改回裸地址', () => {
   const env = read(path.join(MP, 'utils/config.js'));
+  assert.match(env, /develop:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy'/);
   assert.match(env, /trial:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy'/);
   assert.match(env, /release:\s*\{ apiBaseUrl: 'https:\/\/api\.ifyes\.top\/xy'/);
   assert.match(env, /PUBLIC_PATH_PREFIX = '\/xy'/);

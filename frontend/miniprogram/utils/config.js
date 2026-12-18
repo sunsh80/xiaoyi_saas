@@ -12,11 +12,11 @@
  */
 
 // 各环境 API 基址。app.js 请求格式为 `${baseUrl}/api${path}`。
-// develop  -> 本机后端 .env PORT=4000
-// trial/release -> 公网 HTTPS 入口；需 nginx `location ^~ /xy/ { proxy_pass http://127.0.0.1:3001/; }`
-//   （该转发尚未上线，见《装卸费分账链-设计与TODO.md》§7.27；未补齐时 release 会启动自检失败提示）
+// 三态统一走公网 HTTPS 入口（2026-12-18 19:0x 拍板：develop 由本机 4000 改指公网）。
+// 依赖 nginx `location ^~ /xy/ { proxy_pass http://127.0.0.1:3001/; }`（已上线，见《装卸费分账链-设计与TODO.md》§7.27）。
+// 注意：envVersion 由微信运行时打标，开发者工具模拟器恒为 develop；改指公网后开发态请求会落生产后端。
 const ENV_CONFIG = {
-  develop: { apiBaseUrl: 'http://localhost:4000', allowHttp: true },
+  develop: { apiBaseUrl: 'https://api.ifyes.top/xy', allowHttp: false },
   trial:   { apiBaseUrl: 'https://api.ifyes.top/xy', allowHttp: false },
   release: { apiBaseUrl: 'https://api.ifyes.top/xy', allowHttp: false }
 };
@@ -41,7 +41,7 @@ function getEnvConfig() {
 
 /**
  * 取 API 基址并做协议校验。
- * 正式版/体验版必须是 HTTPS；develop 才允许 http（供本机联调）。
+ * 三态均必须 HTTPS（develop 改指公网后不再允许明文 http）。
  * 校验不过抛明确错误，由 app.js 启动时捕获并提示，绝不静默回落 localhost。
  */
 function getApiBaseUrl() {
@@ -58,7 +58,7 @@ function getApiBaseUrl() {
   return url;
 }
 
-/** 是否允许明文 HTTP（仅 develop）。供请求层做二次防呆。 */
+/** 是否允许明文 HTTP（三态均 false，保留供请求层做二次防呆）。 */
 function allowsHttp() {
   return getEnvConfig().allowHttp === true;
 }

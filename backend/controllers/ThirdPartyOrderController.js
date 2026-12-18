@@ -41,7 +41,8 @@ class ThirdPartyOrderController {
         callback_url,
         is_loading,
         stop_point_id,
-        point_kind
+        point_kind,
+        plate_number
       } = req.body;
 
       // 站点级装卸：幂等键 third_party_order_no 已含站点 ID，跨系统站点语义以本字段为准。
@@ -102,6 +103,8 @@ class ThirdPartyOrderController {
         is_loading: is_loading === true || is_loading === 1 ? 1 : 0,
         stop_point_id: normalizedStopPointId,
         point_kind: normalizedPointKind,
+        // 进场车辆车牌：SaaS 邻近派发（承运商派车 + 逐点 5km）透传；旧链路不带该字段，落 null 兼容存量。
+        plate_number: plate_number ? String(plate_number).trim().slice(0, 32) : null,
         created_by: null
       };
 

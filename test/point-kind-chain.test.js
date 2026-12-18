@@ -33,7 +33,8 @@ test("静态闸门：契约、迁移、模型、控制器四处均含 point_kind
   assert.match(migration, /information_schema\.COLUMNS/);
   const model = read("backend/models/Order.js");
   assert.match(model, /this\.point_kind = data\.point_kind \|\| null/);
-  assert.match(model, /point_kind, callback_url/);
+  // 011 在 point_kind 与 callback_url 之间插了 plate_number 列，判据随事实更新
+  assert.match(model, /point_kind, plate_number, callback_url/);
   assert.match(model, /orderData\.point_kind \|\| null/);
   assert.match(model, /point_kind: this\.point_kind \|\| null/);
   const controller = read("backend/controllers/ThirdPartyOrderController.js");

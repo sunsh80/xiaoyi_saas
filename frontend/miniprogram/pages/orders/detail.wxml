@@ -34,6 +34,11 @@
             <text class="label large-text">订单描述：</text>
             <text class="value large-text">{{order.description}}</text>
           </view>
+          <!-- 逐点 5km 邻近派发透传：只有派车且进圈后建的单才有车牌 -->
+          <view class="detail-item margin-top-20" wx:if="{{order.plate_number}}">
+            <text class="label large-text">进场车辆车牌：</text>
+            <text class="value large-text">{{order.plate_number}}</text>
+          </view>
           <view class="detail-item margin-top-20">
             <text class="label large-text">距离：</text>
             <text class="value large-text">{{order.distance || 0}} km</text>
@@ -61,6 +66,11 @@
           <view class="detail-item margin-top-20">
             <text class="label large-text">送货时间：</text>
             <text class="value large-text">{{order.delivery_time || '待定'}}</text>
+          </view>
+          <!-- 进场测算口径：取/送货时间是预计抵达（20km/h），不是实际到达，别让工人误读 -->
+          <view class="detail-item margin-top-20" wx:if="{{order.plate_number}}">
+            <text class="label large-text">时间口径：</text>
+            <text class="value large-text">预计抵达（20km/h 测算，非实际到达）</text>
           </view>
           <view class="detail-item margin-top-20">
             <text class="label large-text">创建时间：</text>

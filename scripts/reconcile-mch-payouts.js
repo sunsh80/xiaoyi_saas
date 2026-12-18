@@ -15,11 +15,13 @@
  *   ③ 已付应付金额 = success 发放单金额（按 brand_tenant_id）；
  *   ④ claimed 应付 vs 在途发放单（created/processing）数量提示；
  *   ⑤ 审计流水完整性（order.create / order.close 成对）；
- *   ⑥ X3a 自动发放补偿可见性（已绑身份仍 payable 的点数应为 0，非 0 即漏发待补偿）。
+ *   ⑥ 方案 1：已认领（payout.withdrawal.claim）且已绑身份仍 payable 的点应为 0；
+ *      未认领的 payable 是「记账不发」的正常挂账，只作观测、不算异常。
  */
 'use strict';
 
 const fs = require('fs');
+const { resolveClaimNo, AUDIT_CLAIM } = require('../backend/services/PayoutIssuanceService');
 const STUB = process.argv.includes('--stub');
 const brandIdx = process.argv.indexOf('--brand');
 const BRAND = brandIdx >= 0 ? Number(process.argv[brandIdx + 1]) : null;
@@ -75,10 +77,13 @@ const args = BRAND === null ? [] : [BRAND];
        WHERE event_type IN ('order.close', 'order.paid-notify', 'order.paid-notify-fail')`, []);
     const audits = auditGroups;
     const [pending] = await connection.execute(
-      `SELECT COUNT(*) AS n FROM payout_obligations
+      `SELECT point_key, worker_user_id FROM payout_obligations
        WHERE status = 'payable' AND payout_channel = 'xiaoyi'${brandClause}
          AND ((authorization_id IS NOT NULL AND authorization_id <> '')
               OR (worker_openid IS NOT NULL AND worker_openid <> ''))`, args);
+    const [claimRows] = await connection.execute(
+      `SELECT request_no FROM payout_audit WHERE event_type = ?`, [AUDIT_CLAIM]);
+    const claimSet = new Set((claimRows || []).map(r => String(r.request_no)));
     // ⑤ 跨侧 point_key 汇总导出（只读；不改 7 条判据数量）。
     const [obKeys] = await connection.execute(
       `SELECT point_key, biz_ref, amount_cents, brand_tenant_id, payout_channel, status
@@ -113,11 +118,14 @@ const args = BRAND === null ? [] : [BRAND];
       name: '⑤ 审计流水成对（create/close）', ok: closed <= created,
       detail: `create=${created}, close=${closed}`,
     });
-    const pendingCount = pending.length ? Number(pending[0].n) : 0;
+    const claimedPending = (pending || []).filter(r => claimSet.has(
+      resolveClaimNo(r.worker_user_id, r.point_key)
+    )).length;
+    const unclaimedPayable = (pending || []).length - claimedPending;
     checks.push({
-      name: '⑥ 已绑身份未发放（应为 0，非 0 走 issuePending 补偿）',
-      ok: pendingCount === 0,
-      detail: `pending=${pendingCount}`,
+      name: '⑥ 已提现认领且已绑身份未发放（应为 0，非 0 走 --worker 补发）',
+      ok: claimedPending === 0,
+      detail: `claimed_pending=${claimedPending}, unclaimed_payable=${unclaimedPayable}（记账不发，正常挂账）`,
     });
     // ⑦ ③ 已付事实出站：每条带点键的 success 关账都必须有成功出站留痕，
     // 否则 SaaS xiaoyi_payable_legs 永远停在 payable（P0-2 跨侧账实不符）。

@@ -7,13 +7,12 @@
  *   ② receivePayable  —— SaaS 侧「应付小蚁 / 冲销」通知（HMAC 对称校验，落通用应付账本）；
  *   ③ requestPayout   —— 发放演练入口（apiKeyAuth 保护，dry_run 不调用微信）。
  *
- * X3a（用户 19:11 拍板 A）：② 的 identity 分支绑定成功后自动发起发放，
- *   即「这个点一伙人干，干完就给钱」；自动发放失败不改写通知响应状态码，
- *   结果随 payout 字段回传 + payout_audit 留痕，由 issuePending() 补偿。
- * X3b（20:12）：identity 分支改为「立即 ACK + 入异步队列」，HTTP 200 只表投递确认，
- *   不表出金完成；响应 payout.queued/request_no 为入队回执，发放由
- *   PayoutDispatchQueue 串行消费（每任务超时、不换号、失败走账本补偿）。
- *   理由：微信 API 单次 10s > SaaS webhook 8s 超时，慢操作不该挂在 HTTP 响应上。
+ * 20:3x（用户拍板 A 方案 = 记账不发 + 提现另触发）：② 的 identity 分支
+ *   **只补身份、把点留在 payable，不再自动发放**；响应 payout 固定
+ *   {queued:false, code:'WITHDRAWAL_TRIGGER_REQUIRED'}，表明改由工人提现触发。
+ *   发放由 PayoutIssuanceService.requestWorkerWithdrawal 按 worker 聚合、
+ *   按账本 brand_tenant_id 分片逐点入 PayoutDispatchQueue（X3b 队列能力保留）。
+ *   ⑪ A：identity 补 authorization_id 时按 point_key 反查账本品牌，不再用环境单值 76。
  *
  * 红线：
  *   · 转账回执地址与支付回调分开；解密失败必须回非 2xx 让微信重试（SaaS 990038 事故）；
@@ -29,7 +28,6 @@ const {
 } = require('../utils/mchTransferCrypto');
 const MchTransferService = require('../services/MchTransferService');
 const PayoutLedgerService = require('../services/PayoutLedgerService');
-const PayoutDispatchQueue = require('../services/PayoutDispatchQueue');
 const SaasPayoutNotifier = require('../services/webhook/SaasPayoutNotifier');
 const MchTransferAuthorizationService = require('../services/MchTransferAuthorizationService');
 const PayoutIssuedCloser = require('../services/PayoutIssuedCloser');
@@ -100,14 +98,27 @@ class MchTransferController {
       }
       // X2b：该点完成回传后的 identity 更新（逐点独立，只补身份、不改金额/状态）。
       if (eventType === 'order.loading.payable.identity') {
+        // ⑪ A + 方案 1：品牌一律从账本按 point_key 反查，不再用环境单值 76。
+        // 授权单号是商户号维度：A 品牌商户号绝不能拿 B 品牌的 authorization_id 出金。
+        const bizType = data.biz_type || 'loading_fee';
+        let brandTenantId = null;
+        try {
+          const obligation = await PayoutLedgerService.getObligationByPoint({
+            bizType, bizRef: data.biz_ref, pointKey: data.point_key,
+          });
+          brandTenantId = obligation && Number(obligation.brand_tenant_id) > 0
+            ? Number(obligation.brand_tenant_id) : null;
+        } catch {
+          brandTenantId = null;
+        }
         // A2 甲：授权单号由小蚁侧授权表维护，SaaS 的 identity 通知通常不带该字段。
-        // 按 (brand, worker) 从本地已生效授权补齐，使 resolveReceiver 走免确认路径；
-        // 查不到则保持 null，由账本已绑的 openid 走路径内降级，绝不猜值。
+        // 按 (账本品牌, worker) 从本地已生效授权补齐，使 resolveReceiver 走免确认路径；
+        // 查不到或品牌不明则保持 null，由账本已绑的 openid 走路径内降级，绝不猜值。
         let authorizationId = data.authorization_id || null;
-        if (!authorizationId && data.worker_user_id) {
+        if (!authorizationId && data.worker_user_id && brandTenantId) {
           try {
             authorizationId = await MchTransferAuthorizationService.findActiveByWorker({
-              brandTenantId: MchTransferAuthorizationService.resolveBrandTenantId(),
+              brandTenantId,
               workerUserId: data.worker_user_id,
             });
           } catch {
@@ -115,30 +126,20 @@ class MchTransferController {
           }
         }
         const bound = await PayoutLedgerService.bindObligationIdentity({
-          bizType: data.biz_type || 'loading_fee',
+          bizType,
           bizRef: data.biz_ref,
           pointKey: data.point_key,
           workerUserId: data.worker_user_id || null,
           workerOpenid: data.worker_openid || null,
           authorizationId,
+          authorizationBrandTenantId: authorizationId ? brandTenantId : null,
           sourceEventId: data.source_event_id || null,
         });
+        // 方案 1「记账不发 + 提现另触发」：identity 只补身份、把点留在 payable，
+        // 不再自动入队。发放由工人在小蚁侧发起提现时按品牌分片逐点触发。
         const response = { success: bound.ok, ...bound };
         if (bound.ok) {
-          // 干完就给钱：identity 解锁即把「可发放意图」持久化，随后入异步队列。
-          // 立即 ACK（HTTP 200 只表投递确认），不让微信 API 的 RT 进入 HMAC 响应链路；
-          // 不改写通知状态码，避免 SaaS 侧重试风暴；重复 identity 由 AUTO-<out_bill_no> 回放。
-          try {
-            response.payout = PayoutDispatchQueue.enqueue({
-              bizType: data.biz_type || 'loading_fee',
-              bizRef: data.biz_ref,
-              pointKey: data.point_key,
-            });
-          } catch {
-            // enqueue 本身不抛；真异常时意图仍在账本，由 issuePending 补偿
-            console.error('MchTransferController.receivePayable error: 入队异常（由对账补偿）');
-            response.payout = { queued: false, code: 'QUEUE_ENQUEUE_EXCEPTION' };
-          }
+          response.payout = { queued: false, code: 'WITHDRAWAL_TRIGGER_REQUIRED' };
         }
         return res.status(bound.ok ? 200 : (bound.status || 500)).json(response);
       }

@@ -16,10 +16,12 @@ const assert = require('node:assert');
 const tenantPath = require.resolve('../backend/middleware/tenant');
 const ledgerPath = require.resolve('../backend/services/PayoutLedgerService');
 const transferPath = require.resolve('../backend/services/MchTransferService');
+const authPath = require.resolve('../backend/services/MchTransferAuthorizationService');
 
 const OUT_BILL_NO = 'XYPAYTEST0000001';
 const auditRows = [];
 const autoOrders = [];
+const claimRows = [];
 let pendingRows = [];
 const calls = { create: [], execute: [], receipt: [] };
 
@@ -31,6 +33,9 @@ const connection = {
     }
     if (sql.includes('SELECT out_bill_no, state, dry_run FROM payout_orders')) {
       return [autoOrders.filter(o => o.request_no === params[0]), []];
+    }
+    if (sql.includes('SELECT request_no FROM payout_audit')) {
+      return [claimRows, []];
     }
     if (sql.includes('FROM payout_obligations') && sql.includes('ORDER BY id ASC LIMIT ')) {
       return [pendingRows, []];
@@ -50,13 +55,19 @@ const stubLedger = {
   STATUS: { PAYABLE: 'payable', CLAIMED: 'claimed', PAID: 'paid', VOID: 'void' },
   CHANNEL_XIAOYI: 'xiaoyi',
   getObligationByPoint: async () => null,
+  listPayableByWorker: async () => [],
   createPayoutOrder: async () => ({ ok: true, state: 'created' }),
   recordTransferIssued: async () => ({ ok: true, changed: 1 }),
 };
 const stubTransfer = {
   resolveOutBillNo: () => OUT_BILL_NO,
-  loadConfig: async () => ({ dry_run: 1 }),
+  loadConfig: async () => ({ dry_run: 1, payout_channel: 'xiaoyi' }),
   executeTransfer: async () => ({ ok: true, dry_run: true }),
+};
+// ⑪ A：闸门按 authorization_id 反查品牌。夹具固定为 76，与 obligation 默认品牌一致。
+require.cache[authPath] = {
+  id: authPath, filename: authPath, loaded: true,
+  exports: { findBrandByAuthorizationId: async () => 76, findActiveByWorker: async () => null },
 };
 require.cache[ledgerPath] = {
   id: ledgerPath, filename: ledgerPath, loaded: true, exports: stubLedger,
@@ -79,6 +90,7 @@ function obligation(overrides = {}) {
 function reset(overrides = {}) {
   auditRows.length = 0;
   autoOrders.length = 0;
+  claimRows.length = 0;
   pendingRows = [];
   calls.create.length = 0;
   calls.execute.length = 0;
@@ -88,7 +100,8 @@ function reset(overrides = {}) {
   stubLedger.recordTransferIssued = async p => { calls.receipt.push(p); return { ok: true, changed: 1 }; };
   stubTransfer.resolveOutBillNo = overrides.outBillNo === null
     ? () => null : () => (overrides.outBillNo || OUT_BILL_NO);
-  stubTransfer.loadConfig = async () => overrides.config === undefined ? { dry_run: 1 } : overrides.config;
+  stubTransfer.loadConfig = async () => overrides.config === undefined
+    ? { dry_run: 1, payout_channel: 'xiaoyi' } : overrides.config;
   stubTransfer.executeTransfer = async p => { calls.execute.push(p); return overrides.transfer || { ok: true, dry_run: true }; };
 }
 
@@ -197,7 +210,7 @@ test('配置读取失败保持 dry_run；真实分支落 transfer_bill_no / pack
   assert.strictEqual(await S.resolveDryRun(76), true, '缺 XIAOYI_PAYOUT_REAL 仍 dry_run');
 
   reset({
-    config: { dry_run: 0 },
+    config: { dry_run: 0, payout_channel: 'xiaoyi' },
     transfer: { ok: true, dry_run: false, transfer_bill_no: 'TB1', package_info: 'PKG1', state: 'WAIT_USER_CONFIRM' },
   });
   process.env.XIAOYI_PAYOUT_REAL = 'true';
@@ -222,16 +235,65 @@ test('服务内部异常不抛，返回 AUTO_ISSUE_EXCEPTION 并留痕', async (
   assert.ok(auditRows.some(a => a.event_type === 'payout.auto.failed'));
 });
 
-test('issuePending 补偿扫描：逐点独立发放，汇总 issued/duplicate/failed', async () => {
+test('issuePending 必填 worker：无工人 ID 不扫全库（方案 1 硬闸门）', async () => {
+  reset();
+  pendingRows = [{ biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:2:delivery' }];
+  const r = await S.issuePending({ brandTenantId: 76, limit: 10 });
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'WORKER_REQUIRED');
+  assert.strictEqual(calls.create.length, 0, '不得绕过提现触发自动发放');
+});
+
+test('issuePending 补偿扫描：只补已提现认领的点，逐点独立发放', async () => {
   reset();
   pendingRows = [
     { biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:2:delivery' },
     { biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:3:delivery' },
   ];
-  const r = await S.issuePending({ brandTenantId: 76, limit: 10 });
+  claimRows.push({ request_no: S.resolveClaimNo(2, '990075:2:delivery') },
+    { request_no: S.resolveClaimNo(2, '990075:3:delivery') });
+  const r = await S.issuePending({ brandTenantId: 76, workerUserId: 2, limit: 10 });
   assert.strictEqual(r.ok, true);
   assert.strictEqual(r.scanned, 2);
+  assert.strictEqual(r.unclaimed, 0);
   assert.strictEqual(r.issued, 2);
   assert.strictEqual(r.failed, 0);
   assert.strictEqual(calls.create.length, 2, '每个点各发一次，逐点独立');
+});
+
+test('未认领的 payable 是正常挂账，补偿扫描不发放', async () => {
+  reset();
+  pendingRows = [
+    { biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:2:delivery' },
+    { biz_type: 'loading_fee', biz_ref: '990075', point_key: '990075:3:delivery' },
+  ];
+  claimRows.push({ request_no: S.resolveClaimNo(2, '990075:2:delivery') });
+  const r = await S.issuePending({ workerUserId: 2, limit: 10 });
+  assert.strictEqual(r.ok, true);
+  assert.strictEqual(r.scanned, 1);
+  assert.strictEqual(r.unclaimed, 1);
+  assert.strictEqual(calls.create.length, 1);
+});
+
+test('⑪ A：授权单号品牌与 obligation 不一致 → RECEIVER_BRAND_MISMATCH，不调用微信', async () => {
+  reset();
+  require.cache[authPath].exports.findBrandByAuthorizationId = async () => 999;
+  try {
+    const r = await S.issueByObligation(BIZ);
+    assert.strictEqual(r.ok, false);
+    assert.strictEqual(r.code, 'RECEIVER_BRAND_MISMATCH');
+    assert.strictEqual(calls.execute.length, 0);
+    assert.ok(auditRows.some(a => a.event_type === 'payout.auto.failed'));
+  } finally {
+    require.cache[authPath].exports.findBrandByAuthorizationId = async () => 76;
+  }
+});
+
+test('配置按品牌无行 → BRAND_CONFIG_MISSING fail-closed + 告警', async () => {
+  reset({ config: null });
+  const r = await S.issueByObligation(BIZ);
+  assert.strictEqual(r.ok, false);
+  assert.strictEqual(r.code, 'BRAND_CONFIG_MISSING');
+  assert.strictEqual(calls.execute.length, 0);
+  assert.ok(auditRows.some(a => a.event_type === 'payout.auto.failed'));
 });

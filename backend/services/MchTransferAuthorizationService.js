@@ -313,6 +313,27 @@ async function getLocalAuthorization(workerUserId) {
   }
 }
 
+/**
+ * ⑪ A：按 authorization_id 反查所属品牌（商户号维度）。
+ * 只用于 executeTransfer 前的品牌一致硬闸门；查不到返回 null 由调用方 fail-closed。
+ */
+async function findBrandByAuthorizationId(authorizationId) {
+  if (!authorizationId) return null;
+  const connection = await getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT brand_tenant_id FROM payout_authorizations
+       WHERE authorization_id = ? AND state = ? LIMIT 1`,
+      [String(authorizationId), STATE.TAKING_EFFECT]
+    );
+    return rows.length ? Number(rows[0].brand_tenant_id) : null;
+  } catch {
+    return null;
+  } finally {
+    connection.release();
+  }
+}
+
 module.exports = {
   AUTHORIZATION_NOTIFY_URL,
   STATE,
@@ -323,5 +344,6 @@ module.exports = {
   confirmAuthorization,
   getLocalAuthorization,
   findActiveByWorker,
+  findBrandByAuthorizationId,
   writeNotifyAudit,
 };

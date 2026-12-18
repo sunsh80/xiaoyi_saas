@@ -51,7 +51,15 @@ async function writeAudit(connection, eventType, data) {
  * 已 paid / void 的点身份锁定，不再接受更新（已付人工追回，§7.7）。
  */
 async function bindIdentityOnConnection(connection, row, params) {
-  const { workerUserId, workerOpenid, authorizationId, sourceEventId } = params || {};
+  const { workerUserId, workerOpenid, authorizationId, sourceEventId,
+    authorizationBrandTenantId } = params || {};
+  // ⑪ A：授权单号是商户号维度，不允许把 A 品牌授权单号绑到 B 品牌的点。
+  // 品牌事实源是本条 obligation 自己，不接受通知方声明的品牌（payment-merchant-routing 红线）。
+  if (authorizationId && authorizationBrandTenantId != null
+      && Number(row.brand_tenant_id) > 0
+      && Number(authorizationBrandTenantId) !== Number(row.brand_tenant_id)) {
+    return { ok: false, code: 'IDENTITY_BRAND_MISMATCH', status: 409 };
+  }
   const updates = [];
   const args = [];
   const fields = [
@@ -90,7 +98,8 @@ async function bindIdentityOnConnection(connection, row, params) {
 
 /** 独立身份通知入口（SaaS `order.loading.payable.identity` 事件调用） */
 async function bindObligationIdentity(params) {
-  const { bizType, bizRef, pointKey, workerUserId, workerOpenid, authorizationId, sourceEventId } = params || {};
+  const { bizType, bizRef, pointKey, workerUserId, workerOpenid, authorizationId,
+    sourceEventId, authorizationBrandTenantId } = params || {};
   if (!bizType || !bizRef || !pointKey) {
     return { ok: false, code: 'INVALID_PARAMS', status: 400 };
   }
@@ -98,13 +107,14 @@ async function bindObligationIdentity(params) {
   try {
     const [rows] = await connection.execute(
       `SELECT id, biz_ref, point_key, status, worker_user_id, worker_openid,
-              authorization_id, source_event_id
+              authorization_id, source_event_id, brand_tenant_id
        FROM payout_obligations WHERE biz_type = ? AND biz_ref = ? AND point_key = ? LIMIT 1`,
       [bizType, bizRef, pointKey]
     );
     if (!rows.length) return { ok: false, code: 'OBLIGATION_NOT_FOUND', status: 404 };
     return await bindIdentityOnConnection(connection, rows[0], {
       workerUserId, workerOpenid, authorizationId, sourceEventId,
+      authorizationBrandTenantId,
     });
   } catch (e) {
     return { ok: false, code: 'LEDGER_UNAVAILABLE', status: 503, message: e.message };
@@ -432,6 +442,36 @@ async function getObligation(id) {
 }
 
 /** 对账摘要：各状态 obligation 计数/金额 + 发放单计数/金额 */
+/**
+ * 方案 1：按工人列出可提现的应付点（记账不发）。
+ * 只从账本取数：金额是整数分、品牌是 obligation 自己的 brand_tenant_id，
+ * 不接受调用方传金额或商户号；worker_user_id 是唯一过滤维度。
+ */
+async function listPayableByWorker(params) {
+  const { workerUserId, limit = 500 } = params || {};
+  const n = Number(workerUserId);
+  if (!(n > 0)) return [];
+  const safeLimit = Math.min(Math.max(Math.floor(Number(limit)) || 500, 1), 500);
+  const connection = await getConnection();
+  try {
+    const [rows] = await connection.execute(
+      `SELECT id, biz_type, biz_ref, point_key, amount_cents, brand_tenant_id,
+              payout_channel, worker_user_id, authorization_id, worker_openid, status
+       FROM payout_obligations
+       WHERE worker_user_id = ? AND status = ? AND payout_channel = ?
+         AND ((authorization_id IS NOT NULL AND authorization_id <> '')
+              OR (worker_openid IS NOT NULL AND worker_openid <> ''))
+       ORDER BY brand_tenant_id ASC, id ASC LIMIT ${safeLimit}`,
+      [n, STATUS.PAYABLE, CHANNEL_XIAOYI]
+    );
+    return rows || [];
+  } catch {
+    return [];
+  } finally {
+    connection.release();
+  }
+}
+
 async function summarize(brandTenantId) {
   const connection = await getConnection();
   try {
@@ -462,6 +502,7 @@ module.exports = {
   recordTransferIssued,
   getObligation,
   getObligationByPoint,
+  listPayableByWorker,
   summarize,
   BIZ_TYPES,
   CHANNEL_XIAOYI,

@@ -4,6 +4,7 @@ const Account = require('../models/Account');
 const Order = require('../models/Order');
 const Commission = require('../models/Commission');
 const SystemConfig = require('../models/SystemConfig');
+const PayoutIssuanceService = require('../services/PayoutIssuanceService');
 
 class FinanceController {
   /**
@@ -37,47 +38,44 @@ class FinanceController {
   }
 
   /**
-   * 发起提现申请
+   * 发起提现（20:3x 用户拍板 A 方案：记账不发 + 提现另触发）
+   *
+   * 与旧 withdrawals 审批骨架的区别（对抗式审查）：
+   *   · 金额只由 payout_obligations 的 SUM(amount_cents) 整数分派生，禁止用户输入
+   *     （旧骨架 parseFloat(amount) + 账户余额冻结，与逐点账本口径冲突、有浮点误差）；
+   *   · 不需要 account_info：收款人是账本已绑的 authorization_id / openid，走商家转账；
+   *   · 一次提现按 worker_user_id 聚合 payable 点、按 brand_tenant_id 分片逐点发放；
+   *   · 重复提现靠 AUTO-<out_bill_no> 幂等回放，不重复出金。
    */
   static async requestWithdrawal(req, res) {
     try {
-      const userId = req.user.userId;
-      const { amount, account_info, remark } = req.body;
-
-      if (!amount || amount <= 0) {
+      const userId = Number(req.user && req.user.userId);
+      if (!(userId > 0)) {
+        return res.status(401).json({ success: false, message: '未登录或会话无效' });
+      }
+      const body = req.body || {};
+      if (body.amount !== undefined || body.account_info !== undefined) {
         return res.status(400).json({
           success: false,
-          message: '提现金额必须大于0'
+          code: 'AMOUNT_INPUT_FORBIDDEN',
+          message: '提现金额与收款账户由逐点账本派生，不接受输入'
         });
       }
-
-      if (!account_info) {
-        return res.status(400).json({
-          success: false,
-          message: '请提供提现账户信息'
-        });
+      const result = await PayoutIssuanceService.requestWorkerWithdrawal({
+        workerUserId: userId,
+        limit: Number(body.limit) > 0 ? Number(body.limit) : 500,
+      });
+      if (!result.ok) {
+        return res.status(result.status || 500).json({ success: false, ...result });
       }
-
-      // 创建提现申请
-      const withdrawalData = {
-        user_id: userId,
-        amount: parseFloat(amount),
-        account_info: account_info,
-        remark: remark || null
-      };
-
-      const withdrawal = await Withdrawal.create(withdrawalData);
-
-      res.status(201).json({
+      return res.status(201).json({
         success: true,
-        message: '提现申请已提交',
-        data: {
-          withdrawal: withdrawal.toJSON()
-        }
+        message: result.empty ? '暂无可提现的应付点' : '提现已受理，逐点异步发放',
+        data: result,
       });
     } catch (error) {
       console.error('提现申请错误:', error);
-      res.status(500).json({
+      return res.status(500).json({
         success: false,
         message: error.message || '服务器内部错误'
       });

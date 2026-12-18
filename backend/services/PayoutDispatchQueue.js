@@ -1,10 +1,12 @@
 // backend/services/PayoutDispatchQueue.js
 /**
- * P2-6d X3b：identity 解锁后的异步发放调度队列（仍 dry_run，不碰钱）
+ * P2-6d X3b：异步发放调度队列（仍 dry_run，不碰钱）
  *
  * 第一性原理：webhook 的契约是「投递确认」，不是「业务完成确认」。
- *   bindObligationIdentity 成功即把「可发放意图」持久化进 payout_obligations；
- *   本模块只做进程内调度，立即 ACK，不让微信 API 的 RT 进入 HMAC 响应链路。
+ *   20:3x 拍板 A 方案后，入队触发点从 identity 通知改为工人提现：
+ *   requestWorkerWithdrawal 写 payout.withdrawal.claim 认领后逐点 enqueue；
+ *   identity 只绑身份、留在 payable。本模块只做进程内调度，
+ *   不让微信 API 的 RT 进入 HTTP 响应链路。
  *
  * 三层解耦（详见设计文档 §7.11）：
  *   持久层：payout_obligations 状态机 + AUTO-<out_bill_no> 幂等 + payout_audit（唯一事实源）

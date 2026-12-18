@@ -50,7 +50,7 @@ const CTRL_SRC = fs.readFileSync(
   path.join(ROOT, 'backend/controllers/MchTransferAuthorizationController.js'), 'utf8');
 
 const CONFIG = {
-  app_id: 'wxcaf2858a89da3d5b',
+  app_id: 'wx8337b2680ffdd7c8',
   mch_id: '1623979720',
   serial_no: 'S1',
   transfer_scene_id: '1009',
@@ -130,7 +130,7 @@ test('A3 发起授权：调官方端点、落库、返回 package_info 与商户
   assert.equal(r.ok, true);
   assert.equal(r.package_info, '0002-abc==');
   assert.equal(r.mch_id, '1623979720');
-  assert.equal(r.app_id, 'wxcaf2858a89da3d5b');
+  assert.equal(r.app_id, 'wx8337b2680ffdd7c8');
   assert.equal(apiCalls.length, 1);
   assert.equal(apiCalls[0].method, 'POST');
   assert.equal(apiCalls[0].urlPath, '/v3/fund-app/mch-transfer/user-confirm-authorization');

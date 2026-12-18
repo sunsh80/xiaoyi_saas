@@ -51,7 +51,7 @@ function reset(list = []) {
 }
 
 const cfg = {
-  app_id: 'wxcaf2858a89da3d5b',
+  app_id: 'wx8337b2680ffdd7c8',
   transfer_scene_id: '1009',
   transfer_notify_url: 'https://api.ifyes.top/api/v1/payments/wechat/transfer-notify',
 };

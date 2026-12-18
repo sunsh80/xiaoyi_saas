@@ -56,7 +56,7 @@ function makeStub(caseName) {
     id: 1,
     brand_tenant_id: 76,
     mch_id: '1623979720',
-    app_id: 'wxcaf2858a89da3d5b',
+    app_id: 'wx8337b2680ffdd7c8',
     serial_no: '4C2F05A2504FA3844C28115660AB14CE603F2EAB',
     key_path: CERT_PATH,
     api_v3_key_ref: 'WECHAT_API_V3_KEY',

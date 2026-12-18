@@ -359,6 +359,92 @@ function verifySignature(eventType, timestamp, data, signature, apiSecret) {
 
 第三方需返回 HTTP 200 表示接收成功，否则系统会重试（最多 3 次，指数退避）。
 
+> **注意**：下方「作业完成上报」方向与本章相反——本章是**小蚁 → 第三方**的状态回调（发往 `callback_url`），下章是**小蚁 → SaaS 平台**的装卸作业事实出站，签名串格式不同，不可混用。
+
+---
+
+## 作业完成上报（小蚁 → SaaS 平台）
+
+第三方订单在小蚁侧完成装卸作业后，由小蚁主动向 SaaS 平台上报一条**作业事实**，不携带也不写入订单 `status`（两套 `completed` 语义不同）。实现见 `backend/services/LoadingReportService.js`，接收端见 SaaS 侧 `backend/api/handlers/webhook/xiaoyiLoadingCompleted.js`。
+
+### 触发与目标
+
+- 触发条件：`order.source === 'third_party'` 且 `order.is_loading` 为真；否则直接返回 `{ ok: true, skipped: true }`，不发请求。
+- 目标地址：`https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed`，可用环境变量 `XIAOYI_LOADING_REPORT_URL` 覆盖。
+- 密钥：取 `ThirdPartyPlatform.findByCode('saas')` 的 `api_secret`，且要求 `status === 1`；取不到或状态不对返回 `SAAS_PLATFORM_NOT_CONFIGURED`，fail-closed 不发请求。
+
+### 请求头与签名
+
+| Header | 值 |
+|---|---|
+| `Content-Type` | `application/json` |
+| `X-Event-ID` | `${order_no}_loading_completed`，确定性生成，作为接收端幂等键 |
+| `X-Timestamp` | 秒级 Unix 时间戳字符串 |
+| `X-Signature` | `sha256=<hex>` |
+
+签名与小蚁入站 `SaasWebhookAdapter.verifySignature` 对称，对**序列化后的原始 body** 计算：
+
+```javascript
+const signature = 'sha256=' + crypto
+  .createHmac('sha256', apiSecret)
+  .update(`${timestamp}.${JSON.stringify(payload)}`)
+  .digest('hex');
+```
+
+接收端用 `headers['x-signature']` / `headers['x-timestamp']` / `headers['x-event-id']` 与原始 body 校验：时间戳与当前时间偏差不得超过 300 秒（防重放），原始 body 不得超过 256 KB，签名比对走 `timingSafeEqual`；校验失败返回 `401 INVALID_SIGNATURE`。**该签名串是 `${timestamp}.${rawBody}`，与上方「状态回调」的 `${eventType}.${timestamp}.${JSON.stringify(data)}` 不是同一算法**，接入方不要复用回调示例代码。
+
+### 请求体
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `event_type` | string | 固定 `loading.completed` |
+| `third_party_order_no` | string | 第三方订单号，接收端据此定位订单 |
+| `is_loading` | boolean | 固定 `true` |
+| `stop_point_id` | number / null | 站点级逐点标识（OpenAPI `StopPoint.id`）；订单级装卸无站点时为 `null` |
+| `point_kind` | `pickup` / `delivery` / null | 逐点点类型；同站点 pickup/delivery 靠它精确关账，存量订单级装卸为 `null` |
+| `completed_at` | string | 北京时间 ISO `+08:00` |
+| `evidence_urls` | string[] | 服务端签名的相对路径 `/api/v1/evidence/<token>`（由 `/v1/evidence/upload` 返回的 `url` 取得，绝不塞 base64 原文），最多 9 条；非数组收敛为空数组 |
+| `operator` | object | `{ type: 'xiaoyi_worker', id, openid }` |
+
+示例：
+
+```json
+{
+  "event_type": "loading.completed",
+  "third_party_order_no": "TP202401230001",
+  "is_loading": true,
+  "stop_point_id": 51,
+  "point_kind": "pickup",
+  "completed_at": "2026-12-18T15:30:00+08:00",
+  "evidence_urls": ["/api/v1/evidence/<token>"],
+  "operator": { "type": "xiaoyi_worker", "id": 7, "openid": "oXXXX" }
+}
+```
+
+### `operator.{id,openid}` 防呆（P2-3）
+
+`operator.openid` 是 SaaS 侧商家转账的收款标识，从小蚁 `users` 表按 `assignee_user_id` 查询；未迁移 004、查不到或查询异常时返回 `null`，**不阻断上报**（装卸事实不能丢），但必须显式告警：
+
+- `operator.id` 缺失：告警「接单工人 id 缺失，上报 operator.id=null」。
+- `operator.openid` 缺失：告警「工人 openid 未绑定，SaaS 侧将跳过 identity 通知」——此时账本会停在「未绑身份」，工人钱发不出去，告警不可静默。
+- 查询异常：告警带 `userId` 与 `message`，仍带 `null` 上报。
+
+接收端 `diagnosePayload` 对形状做独立校验：非对象/数组、`id` 非整数、`openid` 非非空字符串，一律生成 `payload_warnings` 条目；`workerId` / `workerOpenid` 由 handler 另行落 `null`，主链路不中断、异常显式可见。`openid` 为 `null` 时**不推 identity 通知**，让账本停在「未绑身份」以便对账发现，补绑后重推。
+
+### 逐点字段与接收端校验
+
+- `stop_point_id` 只认正整数（含纯数字字符串）；**缺省 `null` 合法**（订单级装卸），传了脏值才算异常并落 `null`。
+- `point_kind` 只认 `pickup` / `delivery`，脏值落 `null`。
+- 接收端按点键 `<order_id>-<stop|order>-<point_kind>` 定位逐点账本，并校验 payload 的 `stop_point_id` / `point_kind` 与后缀一致，不一致返回 `400 POINT_KEY_MISMATCH`；兼容存量两段后缀 `<order_id>-<stop_point_id>`（不校验点类型）。
+- 同站点存在 pickup/delivery 多点且回传缺 `point_kind` 时，接收端 fail-closed 跳过按点关账并留可查告警，**不猜点**。
+
+### 幂等、重试与响应
+
+- 幂等：`X-Event-ID` 唯一，重复上报返回 `200 { success: true, duplicate: true }`，不重复关账。
+- 重试：`[1000, 2000, 4000]` 毫秒指数退避，最多 4 次尝试；单次超时 15s；成功判据为 `status === 200 && data.success`。
+- 成功响应可带 `payload_warnings` 数组；小蚁侧会把它透传给调用方并打印告警，不能只留在对方日志里。
+- 出站全过程落 `incoming_webhook_logs`（`platform_code='xiaoyi_outbound'`、`event_type='loading.completed'`），失败可见、不静默丢事件。
+
 ---
 
 ## 微信支付

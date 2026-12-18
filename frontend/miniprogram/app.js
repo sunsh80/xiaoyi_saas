@@ -34,8 +34,8 @@ App({
       this.globalData.tenantCode = storedTenantCode;
     } else {
       // 设置默认租户代码
-      this.globalData.tenantCode = 'TEST_TENANT';
-      wx.setStorageSync('tenantCode', 'TEST_TENANT');
+      this.globalData.tenantCode = 'saas';
+      wx.setStorageSync('tenantCode', 'saas');
     }
 
     // 获取用户信息
@@ -336,8 +336,8 @@ App({
               this.globalData.tenantCode = storedTenantCode;
             } else {
               // 设置默认租户代码
-              this.globalData.tenantCode = 'TEST_TENANT';
-              wx.setStorageSync('tenantCode', 'TEST_TENANT');
+              this.globalData.tenantCode = 'saas';
+              wx.setStorageSync('tenantCode', 'saas');
             }
           }
 

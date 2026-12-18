@@ -6,10 +6,12 @@ Page({
     phone: '',
     password: '',
     selectedTenant: null,
+    // 生产 tenants 表实况（2026-12-18 核实）：status=1 的三条，code 必须与后端
+    // tenantMiddleware 的 `WHERE tenant_code = ? AND status = 1` 一致，否则登录 404。
     tenantList: [
-      { id: 1, code: 'tenant1', name: '租户一' },
-      { id: 2, code: 'tenant2', name: '租户二' },
-      { id: 3, code: 'tenant3', name: '租户三' }
+      { id: 1, code: 'saas', name: 'wuliu-saas' },
+      { id: 2, code: 'DAHEINIU', name: '大黑牛劳务' },
+      { id: 3, code: 'BRAND_76', name: '绿能供应链（内蒙古）有限公司' }
     ]
   },
 

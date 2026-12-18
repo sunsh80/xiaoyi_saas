@@ -6,6 +6,9 @@
  *   node scripts/reconcile-mch-payouts.js             # 真实库（生产/本地）
  *   node scripts/reconcile-mch-payouts.js --stub      # 内存夹具自测（无 DB 也可验脚本逻辑）
  *   node scripts/reconcile-mch-payouts.js --brand 76  # 只看某品牌租户
+ *   node scripts/reconcile-mch-payouts.js --export-point-keys=/tmp/xiaoyi-keys.json
+ *        # 资金链审查 §4 ⑤：导出本侧 payout_obligations 的 point_key 汇总，
+ *        # 交 SaaS 侧 reconcile-loading-fee-payouts.js --cross-check=<path> 做跨侧比对（不跨库连）。
  *
  * 判据（全部只读，不改任何数据）：
  *   ① 应付单各状态计数/金额；② 发放单各状态计数/金额；
@@ -16,9 +19,12 @@
  */
 'use strict';
 
+const fs = require('fs');
 const STUB = process.argv.includes('--stub');
 const brandIdx = process.argv.indexOf('--brand');
 const BRAND = brandIdx >= 0 ? Number(process.argv[brandIdx + 1]) : null;
+const exportHit = process.argv.find(a => a.startsWith('--export-point-keys='));
+const EXPORT_KEYS = exportHit ? exportHit.slice('--export-point-keys='.length) : null;
 
 let pool;
 if (STUB) {
@@ -54,6 +60,7 @@ const args = BRAND === null ? [] : [BRAND];
 (async () => {
   const connection = await pool.getConnection();
   const checks = [];
+  let obligationRows = [];
   try {
     const [obligations] = await connection.execute(
       `SELECT status, brand_tenant_id, COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS total
@@ -72,6 +79,11 @@ const args = BRAND === null ? [] : [BRAND];
        WHERE status = 'payable' AND payout_channel = 'xiaoyi'${brandClause}
          AND ((authorization_id IS NOT NULL AND authorization_id <> '')
               OR (worker_openid IS NOT NULL AND worker_openid <> ''))`, args);
+    // ⑤ 跨侧 point_key 汇总导出（只读；不改 7 条判据数量）。
+    const [obKeys] = await connection.execute(
+      `SELECT point_key, biz_ref, amount_cents, brand_tenant_id, payout_channel, status
+         FROM payout_obligations WHERE 1 = 1${brandClause} ORDER BY point_key`, args);
+    obligationRows = obKeys || [];
 
     const paid = obligations.filter(r => r.status === 'paid');
     const success = orders.filter(r => r.state === 'success');
@@ -124,6 +136,19 @@ const args = BRAND === null ? [] : [BRAND];
     });
   } finally {
     connection.release();
+  }
+
+  if (EXPORT_KEYS) {
+    try {
+      fs.writeFileSync(EXPORT_KEYS, JSON.stringify({
+        source: 'xiaoyi',
+        generated_at: new Date().toISOString(),
+        obligations: obligationRows,
+      }, null, 2));
+      console.log(`EXPORT point_key 汇总（${obligationRows.length} 应付单）→ ${EXPORT_KEYS}`);
+    } catch (e) {
+      checks.push({ name: '导出 point_key 汇总', ok: false, detail: e.message });
+    }
   }
 
   for (const c of checks) {

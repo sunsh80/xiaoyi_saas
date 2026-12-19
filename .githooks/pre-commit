@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# 提交前闸口：按 .qoder/roules/skills.md §11.3 运行规范校验
+# 安装方式：git config core.hooksPath .githooks
+set -uo pipefail
+
+echo "[pre-commit] 运行 validate-skills:quiet ..."
+npm run validate-skills:quiet
+status=$?
+
+if [ "$status" -ne 0 ]; then
+  echo "[pre-commit] ❌ 规范校验失败（exit=$status），提交已阻止" >&2
+  exit "$status"
+fi
+
+echo "[pre-commit] ✅ 规范校验通过"
+exit 0

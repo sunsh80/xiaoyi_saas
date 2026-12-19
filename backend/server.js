@@ -160,6 +160,13 @@ process.on('unhandledRejection', (reason, promise) => {
   console.error(reason instanceof Error ? reason.stack : reason);
 });
 
+// T3.3 回调重投扫描器：启动时装载，失败回调由 order_callbacks 账本驱动重投
+try {
+  require('./services/CallbackRetryWorker').start();
+} catch (workerErr) {
+  console.error('CallbackRetryWorker 启动失败（不影响主服务）:', workerErr.message);
+}
+
 app.listen(PORT, () => {
   console.log(`小蚁搬运后端服务启动在端口 ${PORT}`);
   console.log(`API 文档地址：http://localhost:${PORT}/api-docs`);

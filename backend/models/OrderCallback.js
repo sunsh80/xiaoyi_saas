@@ -92,6 +92,23 @@ class OrderCallback {
   }
 
   /**
+   * 根据 ID 查找回调（T3.2 投递用）
+   */
+  static async findById(id) {
+    const pool = getTenantConnection('global');
+    const connection = await pool.getConnection();
+    try {
+      const [rows] = await connection.execute(
+        `SELECT * FROM ${this.tableName} WHERE id = ?`,
+        [id]
+      );
+      return rows.length > 0 ? new OrderCallback(rows[0]) : null;
+    } finally {
+      connection.release();
+    }
+  }
+
+  /**
    * 获取待重试的回调
    */
   static async findPendingRetries(limit = 10) {

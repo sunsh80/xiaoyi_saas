@@ -46,6 +46,7 @@ const TARGET_URL =
   process.env.XIAOYI_LOADING_REPORT_URL ||
   "https://api.ifyes.top/api/webhook/incoming/xiaoyi/loading-completed";
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
+const LEGACY_PLATFORM_CODE = "saas";
 
 function buildSignature(secret, timestamp, payloadString) {
   return (
@@ -55,6 +56,27 @@ function buildSignature(secret, timestamp, payloadString) {
       .update(`${timestamp}.${payloadString}`)
       .digest("hex")
   );
+}
+
+/**
+ * T3.4：按来源平台解析回执目标 + 密钥。
+ * 双轨纪律（跨仓库契约）：
+ *   - SaaS（code='saas' 或未设置 source_platform_code）→ 旧签名 `${ts}.${body}` + 旧 URL。
+ *     SaaS 接收端 xiaoyiLoadingCompleted.js 在另一仓库，尚未支持 v2；单方面切 v2 会 401 断资金链。
+ *   - 新第三方租户 → 平台 callback_url + v2 签名（${ts}.${eventId}.${body}）。
+ */
+async function resolveTarget(order) {
+  const code = order.source_platform_code || LEGACY_PLATFORM_CODE;
+  const platform = await ThirdPartyPlatform.findByCode(code);
+  if (!platform || !platform.api_secret || platform.status !== 1) {
+    return { ok: false, error: "PLATFORM_NOT_CONFIGURED" };
+  }
+  const legacy = code === LEGACY_PLATFORM_CODE;
+  const url = legacy
+    ? (process.env.XIAOYI_LOADING_REPORT_URL || TARGET_URL)
+    : (platform.callback_url || null);
+  if (!url) return { ok: false, error: "NO_CALLBACK_URL" };
+  return { ok: true, platform, url, legacy };
 }
 
 function sleep(ms) {
@@ -68,16 +90,16 @@ class LoadingReportService {
    * @param {Array<string>} evidenceUrls - 凭证 URL（可选）
    * @returns {Promise<{ok:boolean, duplicate?:boolean, error?:string}>}
    */
-  static async reportCompleted(order, evidenceUrls = []) {
+  static async reportCompleted(order, evidenceUrls = [], httpClient = axios) {
     // 只有第三方订单且需要装卸才上报
     if (order.source !== "third_party" || !order.is_loading) {
       return { ok: true, skipped: true };
     }
 
-    const platform = await ThirdPartyPlatform.findByCode("saas");
-    if (!platform || !platform.api_secret || platform.status !== 1) {
-      return { ok: false, error: "SAAS_PLATFORM_NOT_CONFIGURED" };
-    }
+    // T3.4：按来源平台解析目标，不再写死 saas
+    const target = await resolveTarget(order);
+    if (!target.ok) return { ok: false, error: target.error };
+    const { platform, url, legacy } = target;
 
     const payload = {
       event_type: "loading.completed",
@@ -121,16 +143,16 @@ class LoadingReportService {
     const payloadString = JSON.stringify(payload);
     const timestamp = String(Math.floor(Date.now() / 1000));
     const eventId = `${order.order_no}_loading_completed`;
-    const signature = buildSignature(
-      platform.api_secret,
-      timestamp,
-      payloadString,
-    );
+    // T3.4 双轨签名：SaaS 保持旧串（接收端未升级）；新第三方用 v2（eventId 进签名）
+    const Sign = require("../utils/webhookSign");
+    const signature = legacy
+      ? buildSignature(platform.api_secret, timestamp, payloadString)
+      : Sign.sign(platform.api_secret, timestamp, eventId, payloadString);
 
     let lastError = null;
     for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
       try {
-        const res = await axios.post(TARGET_URL, payload, {
+        const res = await httpClient.post(url, payload, {
           headers: {
             "Content-Type": "application/json",
             "X-Event-ID": eventId,

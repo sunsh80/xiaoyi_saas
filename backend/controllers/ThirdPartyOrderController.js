@@ -2,7 +2,6 @@
 
 const Order = require('../models/Order');
 const ThirdPartyPlatform = require('../models/ThirdPartyPlatform');
-const CallbackService = require('../services/CallbackService');
 const PayoutLedgerService = require('../services/PayoutLedgerService');
 const { normalizePointKind } = require('../utils/pointKind');
 
@@ -325,11 +324,12 @@ class ThirdPartyOrderController {
         }
       }
 
-      // 发送取消回调
-      const platform = req.thirdPartyPlatform;
-      if (order.callback_url) {
-        await CallbackService.notifyOrderCancel(order, platform.api_secret, reason);
-      }
+      // T3.2 统一状态回调（v2 签名）——替换旧 CallbackService 的 order_cancel（旧签名算法）。
+      // 与 OrderController.cancelOrder 的 order.cancelled 是同一事件，避免第三方收到两套签名。
+      const StatusCallbackService = require('../services/StatusCallbackService');
+      StatusCallbackService.enqueue(order, 'order.cancelled', { reason }).catch(err => {
+        console.error('ThirdPartyOrderController.cancelOrder callback error:', err.message);
+      });
 
       const updatedOrder = await Order.findById(order.id, tenantCode);
 

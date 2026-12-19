@@ -3,6 +3,18 @@
 const Order = require('../models/Order');
 const User = require('../models/User');
 
+/**
+ * T3.2 状态回调触发（fire-and-forget）。
+ * 只第三方订单会真正入队（StatusCallbackService 内部判断 source），普通订单直接跳过。
+ * 回调失败绝不影响工人操作主流程。
+ */
+function fireStatusCallback(order, eventType, extra = {}) {
+  const StatusCallbackService = require('../services/StatusCallbackService');
+  StatusCallbackService.enqueue(order, eventType, extra).catch(err => {
+    console.error(`OrderController status callback ${eventType} error:`, err.message);
+  });
+}
+
 class OrderController {
   // 创建订单
   static async create(req, res) {
@@ -160,6 +172,7 @@ class OrderController {
       }
 
       const updated = await Order.findById(id, tenantCode);
+      if (updated) fireStatusCallback(updated, 'order.assigned', { assignee_user_id: user.userId });
       res.json({
         success: true,
         message: '抢单成功',
@@ -214,6 +227,7 @@ class OrderController {
         assignee_user_id: assignee.id
       }, tenantCode);
 
+      fireStatusCallback(order, 'order.assigned', { assignee_user_id: assignee.id });
       res.json({ success: true, message: '订单分配成功' });
     } catch (error) {
       console.error('分配订单失败:', error);
@@ -245,6 +259,7 @@ class OrderController {
       }
 
       await Order.update(id, { status: 'in_progress' }, tenantCode);
+      fireStatusCallback(order, 'order.in_progress');
       res.json({ success: true, message: '订单已开始' });
     } catch (error) {
       console.error('开始订单失败:', error);
@@ -280,6 +295,12 @@ class OrderController {
 
       await Order.update(id, { status: 'completed' }, tenantCode);
 
+      // T3.2 状态回调（order.completed）——与 loading.completed 作业事实分开，各自独立
+      fireStatusCallback(order, 'order.completed', {
+        completed_at: new Date().toISOString(),
+        evidence_urls: evidenceUrls,
+      });
+
       // 装卸上报：第三方来源且 is_loading=true 才上报；fire-and-forget，失败不影响工人完单。
       // 上报服务内部已落 outgoing 日志（IncomingWebhookLog platform_code=xiaoyi_outbound），可事后补报。
       if (order.source === 'third_party' && order.is_loading) {
@@ -312,6 +333,7 @@ class OrderController {
       }
 
       await Order.update(id, { status: 'cancelled' }, tenantCode);
+      fireStatusCallback(order, 'order.cancelled', { reason: req.body && req.body.reason });
       res.json({ success: true, message: '订单已取消' });
     } catch (error) {
       console.error('取消订单失败:', error);

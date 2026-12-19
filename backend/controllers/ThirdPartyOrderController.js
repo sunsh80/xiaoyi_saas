@@ -1,8 +1,59 @@
 // backend/controllers/ThirdPartyOrderController.js
 
 const Order = require('../models/Order');
+const ThirdPartyPlatform = require('../models/ThirdPartyPlatform');
 const CallbackService = require('../services/CallbackService');
+const PayoutLedgerService = require('../services/PayoutLedgerService');
 const { normalizePointKind } = require('../utils/pointKind');
+
+/**
+ * T2.2：按出资方平台反查品牌（brand_tenant_id = 商户号路由键）。
+ * 规则：payer 平台就是当前派单方 → 用其 owner_tenant_id（已在 req.currentTenant）；
+ *      显式指定其他平台 → 查 third_party_platforms.owner_tenant_id。
+ * 查不到时返回 null，让 recordObligation 的 fail-closed 拒绝（绝不猜品牌）。
+ */
+/**
+ * T2.2/T2.3 共用：跨侧点键。派单挂账与取消解锁必须用同一函数生成，
+ * 否则 void 找不到 obligation → 订单取消但账挂着 → 风控误判欠付。
+ */
+function buildPointKey(order) {
+  const stopSeg = order.stop_point_id || 'order';
+  const kindSeg = order.point_kind || 'order';
+  return `${order.order_no}-${stopSeg}-${kindSeg}`;
+}
+
+async function resolvePayerBrand(req, payerPlatformCode) {
+  const current = req.thirdPartyPlatform;
+  if (!payerPlatformCode || payerPlatformCode === current.code) {
+    return req.currentTenant.id;
+  }
+  const payer = await ThirdPartyPlatform.findByCode(payerPlatformCode);
+  if (!payer || Number(payer.status) !== 1 || !(Number(payer.owner_tenant_id) > 0)) {
+    return null;
+  }
+  return payer.owner_tenant_id;
+}
+
+/**
+ * T2.2 派单即锁：装卸费金额校验。
+ * is_loading=true 时 loading_fee_cents 必填，>0 且 ≤ 订单金额转分。
+ * 给不出装卸费的第三方不允许派装卸单（工人出发前必须确立资金承诺）。
+ */
+function parseLoadingFeeCents(value, amount, isLoading) {
+  if (!isLoading) return { ok: true, cents: null };
+  if (value === null || value === undefined || value === '') {
+    return { ok: false, error: 'MISSING_LOADING_FEE' };
+  }
+  const cents = Number(value);
+  if (!Number.isSafeInteger(cents) || cents <= 0) {
+    return { ok: false, error: 'INVALID_LOADING_FEE' };
+  }
+  const orderCents = Math.round(Number(amount) * 100);
+  if (!Number.isFinite(orderCents) || cents > orderCents) {
+    return { ok: false, error: 'LOADING_FEE_EXCEEDS_AMOUNT' };
+  }
+  return { ok: true, cents };
+}
 
 /**
  * 站点级装卸：把第三方传入的 stop_point_id 归一为 OpenAPI StopPoint.id（正整数）。
@@ -42,7 +93,9 @@ class ThirdPartyOrderController {
         is_loading,
         stop_point_id,
         point_kind,
-        plate_number
+        plate_number,
+        loading_fee_cents,
+        payer_platform_code
       } = req.body;
 
       // 站点级装卸：幂等键 third_party_order_no 已含站点 ID，跨系统站点语义以本字段为准。
@@ -52,6 +105,7 @@ class ThirdPartyOrderController {
 
       const tenantCode = req.tenantCode;
       const platform = req.thirdPartyPlatform;
+      const loading = is_loading === true || is_loading === 1;
 
       // 参数校验
       if (!customer_name || !phone || !address) {
@@ -65,6 +119,21 @@ class ThirdPartyOrderController {
         return res.status(400).json({
           success: false,
           message: '订单金额必须大于0'
+        });
+      }
+
+      // T2.2 派单即锁：装卸费校验（is_loading=true 时必填）
+      const feeCheck = parseLoadingFeeCents(loading_fee_cents, amount, loading);
+      if (!feeCheck.ok) {
+        const messages = {
+          MISSING_LOADING_FEE: '装卸单必须提供 loading_fee_cents（派单即锁）',
+          INVALID_LOADING_FEE: 'loading_fee_cents 必须为正整数分',
+          LOADING_FEE_EXCEEDS_AMOUNT: 'loading_fee_cents 不得超过订单金额'
+        };
+        return res.status(400).json({
+          success: false,
+          code: feeCheck.error,
+          message: messages[feeCheck.error]
         });
       }
 
@@ -100,16 +169,61 @@ class ThirdPartyOrderController {
         source: 'third_party',
         third_party_order_no: third_party_order_no || null,
         callback_url: callback_url || platform.callback_url || null,
-        is_loading: is_loading === true || is_loading === 1 ? 1 : 0,
+        is_loading: loading ? 1 : 0,
         stop_point_id: normalizedStopPointId,
         point_kind: normalizedPointKind,
         // 进场车辆车牌：SaaS 邻近派发（承运商派车 + 逐点 5km）透传；旧链路不带该字段，落 null 兼容存量。
         plate_number: plate_number ? String(plate_number).trim().slice(0, 32) : null,
+        // T2.2 派单即锁：来源/出资方 + 装卸费 + 确定性幂等键
+        source_platform_code: platform.code,
+        payer_platform_code: payer_platform_code || platform.code,
+        loading_fee_cents: feeCheck.cents,
+        loading_event_id: loading
+          ? `${third_party_order_no || 'order'}_loading_completed`
+          : null,
         created_by: null
       };
 
       const orderId = await Order.create(orderData, tenantCode);
       const createdOrder = await Order.findById(orderId, tenantCode);
+
+      // T2.2 派单即锁：订单创建成功后同步挂应付（无身份 payable）。
+      // 补偿语义（非分布式事务）：Order.create 与 recordObligation 各自开连接，
+      // 无法跨事务。若挂账失败，回滚订单为 cancelled，避免留下「有单无账」让工人白干。
+      if (loading && feeCheck.cents) {
+        const pointKey = buildPointKey(createdOrder);
+        const brandTenantId = await resolvePayerBrand(req, orderData.payer_platform_code);
+        if (!(Number(brandTenantId) > 0)) {
+          await Order.update(orderId, { status: 'cancelled' }, tenantCode);
+          return res.status(400).json({
+            success: false,
+            code: 'PAYER_BRAND_UNRESOLVED',
+            message: '出资方平台未绑定有效租户，无法挂账，订单已取消'
+          });
+        }
+        const obligation = await PayoutLedgerService.recordObligation({
+          bizType: 'loading_fee',
+          bizRef: createdOrder.order_no,
+          pointKey,
+          amountCents: feeCheck.cents,
+          // 品牌由服务端按 payer 平台绑定的租户反查，绝不信任 body 传入的 brand
+          brandTenantId,
+          payoutChannel: 'xiaoyi',
+          sourceEventId: orderData.loading_event_id,
+        });
+        if (!obligation.ok) {
+          // 补偿：取消订单，防止「有单无账」
+          await Order.update(orderId, { status: 'cancelled' }, tenantCode);
+          console.error('ThirdPartyOrderController.create 挂账失败，订单已回滚为 cancelled:', {
+            orderId, pointKey, code: obligation.code, message: obligation.message
+          });
+          return res.status(obligation.status || 500).json({
+            success: false,
+            code: 'OBLIGATION_RECORD_FAILED',
+            message: '装卸费挂账失败，订单已取消，请重试'
+          });
+        }
+      }
 
       res.status(201).json({
         success: true,
@@ -194,6 +308,22 @@ class ThirdPartyOrderController {
       }
 
       await Order.update(order.id, { status: 'cancelled' }, tenantCode);
+
+      // T2.3 取消订单同步解锁：void 对应应付，防止工人没干活却挂着 payable
+      // 被风控误判为欠付敞口。已 paid 的返回 ALREADY_PAID_MANUAL_RECOVERY（人工处理），
+      // 不阻断取消主流程；找不到 obligation 只告警（存量老单可能没挂过账）。
+      if (order.source === 'third_party' && order.is_loading) {
+        const voided = await PayoutLedgerService.voidObligation({
+          bizType: 'loading_fee',
+          bizRef: order.order_no,
+          pointKey: buildPointKey(order),
+        });
+        if (!voided.ok && voided.code !== 'OBLIGATION_NOT_FOUND') {
+          console.error('ThirdPartyOrderController.cancelOrder void 应付失败:', {
+            orderNo: order.order_no, code: voided.code, message: voided.message
+          });
+        }
+      }
 
       // 发送取消回调
       const platform = req.thirdPartyPlatform;

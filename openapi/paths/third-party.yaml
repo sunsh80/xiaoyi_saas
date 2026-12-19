@@ -7,18 +7,14 @@ paths:
   /v1/orders:
     post:
       summary: 第三方创建订单
-      description: 第三方平台通过 API Key 认证创建订单
+      description: >-
+        第三方平台通过 API Key 认证创建订单。租户身份由 Key 绑定的 owner_tenant_id 唯一决定，
+        不接受 x-tenant-code 请求头。is_loading=true 时 loading_fee_cents 必填（派单即锁），
+        平台欠付冻结（status=2）时返回 403 PLATFORM_SUSPENDED。
       tags:
         - ThirdParty
       security:
         - apiKeyAuth: []
-      parameters:
-        - in: header
-          name: x-tenant-code
-          required: true
-          schema:
-            type: string
-          description: 租户编码
       requestBody:
         required: true
         content:
@@ -44,6 +40,12 @@ paths:
             application/json:
               schema:
                 $ref: '../components/schemas/common.yaml#/ErrorResponse'
+        '403':
+          description: 平台未绑定租户 / 欠付冻结 / 绑定租户已禁用
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
 
   /v1/orders/{order_no}:
     get:
@@ -53,12 +55,6 @@ paths:
       security:
         - apiKeyAuth: []
       parameters:
-        - in: header
-          name: x-tenant-code
-          required: true
-          schema:
-            type: string
-          description: 租户编码
         - in: path
           name: order_no
           required: true
@@ -87,12 +83,6 @@ paths:
       security:
         - apiKeyAuth: []
       parameters:
-        - in: header
-          name: x-tenant-code
-          required: true
-          schema:
-            type: string
-          description: 租户编码
         - in: path
           name: order_no
           required: true
@@ -132,12 +122,6 @@ paths:
       security:
         - apiKeyAuth: []
       parameters:
-        - in: header
-          name: x-tenant-code
-          required: true
-          schema:
-            type: string
-          description: 租户编码
         - in: query
           name: startDate
           required: true
@@ -181,13 +165,6 @@ paths:
         - ThirdParty
       security:
         - apiKeyAuth: []
-      parameters:
-        - in: header
-          name: x-tenant-code
-          required: true
-          schema:
-            type: string
-          description: 租户编码
       responses:
         '200':
           description: 创建成功

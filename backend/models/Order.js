@@ -153,8 +153,9 @@ class Order {
       const [result] = await connection.execute(
         `INSERT INTO ${this.tableName}
         (tenant_id, order_no, customer_name, phone, address, title, description, pickup_address, delivery_address,
-         pickup_time, delivery_time, distance, weight, volume, amount, status, created_by, source, third_party_order_no, is_loading, stop_point_id, point_kind, plate_number, callback_url)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         pickup_time, delivery_time, distance, weight, volume, amount, status, created_by, source, third_party_order_no, is_loading, stop_point_id, point_kind, plate_number, callback_url,
+         source_platform_code, payer_platform_code, loading_fee_cents, loading_event_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           orderData.tenant_id,
           orderNo,
@@ -179,7 +180,12 @@ class Order {
           orderData.stop_point_id || null,
           orderData.point_kind || null,
           orderData.plate_number || null,
-          orderData.callback_url || null
+          orderData.callback_url || null,
+          // T2.2 派单即锁扩展字段
+          orderData.source_platform_code || null,
+          orderData.payer_platform_code || null,
+          orderData.loading_fee_cents == null ? null : Number(orderData.loading_fee_cents),
+          orderData.loading_event_id || null
         ]
       );
 

@@ -338,6 +338,18 @@ components:
     ReconciliationResponse:
       $ref: './components/schemas/third-party.yaml#/ReconciliationResponse'
 
+    # ---- Platform（T1.3 第三方派单扩展）----
+    Platform:
+      $ref: './components/schemas/platform.yaml#/Platform'
+    PlatformCreateRequest:
+      $ref: './components/schemas/platform.yaml#/PlatformCreateRequest'
+    MchBinding:
+      $ref: './components/schemas/platform.yaml#/MchBinding'
+    MchBindingApplyRequest:
+      $ref: './components/schemas/platform.yaml#/MchBindingApplyRequest'
+    RescueClaim:
+      $ref: './components/schemas/platform.yaml#/RescueClaim'
+
     # ---- Tenant ----
     Tenant:
       $ref: './components/schemas/tenant.yaml#/Tenant'

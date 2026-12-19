@@ -10,14 +10,34 @@ const MchTransferController = require('../controllers/MchTransferController');
 const MchTransferAuthorizationController = require('../controllers/MchTransferAuthorizationController');
 const WebhookIncomingController = require('../controllers/WebhookIncomingController');
 
-// 租户中间件（微信支付回调 & Webhook 豁免）
+// 租户中间件（T1.1：API Key 唯一决定租户）
+//
+// 三类端点豁免通用 tenantMiddleware：
+//   1. 微信服务端回调（不带租户头，靠签名/回执识别业务）
+//   2. 工人授权端点（按 brand_tenant_id 从服务端取，payment-merchant-routing 红线）
+//   3. apiKeyAuth 保护的端点——身份由 Key 绑定的 owner_tenant_id 决定，
+//      apiKeyAuth 自己挂载 req.currentTenant。若再跑 tenantMiddleware 会读请求头
+//      覆盖租户，重新打开越权面（A key + B tenant 头），故必须豁免。
+const API_KEY_ROUTES = new Set([
+  '/orders',
+  '/orders/reconciliation',
+  '/payments/wechat/create',
+  '/payouts/requests',
+]);
+
+function isApiKeyRoute(path) {
+  if (API_KEY_ROUTES.has(path)) return true;
+  // /orders/:order_no 与 /orders/:order_no/cancel
+  if (/^\/orders\/[^/]+(\/cancel)?$/.test(path)) return true;
+  return false;
+}
+
 router.use((req, res, next) => {
   // req.originalUrl 包含完整路径如 /api/v1/webhook/incoming/saas
   // req.path 在 router 中是相对于挂载点的路径
   const fullPath = req.originalUrl || req.path;
 
-  // 授权端点按 brand_tenant_id 从服务端环境取（payment-merchant-routing 红线），
-  // 不依赖 x-tenant-code；授权结果通知与转账回执同理，微信服务端回调不带租户头。
+  // 微信服务端回调 & 授权端点 & Webhook（不依赖 x-tenant-code）
   if (req.path === '/payments/wechat/notify' ||
       req.path === '/payments/wechat/transfer-notify' ||
       req.path === '/payments/wechat/authorization-notify' ||
@@ -27,6 +47,12 @@ router.use((req, res, next) => {
       fullPath.includes('/webhook/incoming/')) {
     return next();
   }
+
+  // T1.1：apiKeyAuth 端点由 Key 决定租户，跳过通用租户中间件
+  if (isApiKeyRoute(req.path)) {
+    return next();
+  }
+
   tenantMiddleware(req, res, next);
 });
 

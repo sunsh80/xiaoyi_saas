@@ -70,6 +70,12 @@ CREATE TABLE orders (
     is_loading TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需要装卸服务（命名权威源=wuliu-saas loading词根）',
     stop_point_id BIGINT COMMENT '站点级装卸停靠点 ID（对应 SaaS StopPoint.id）；一票多单时每点一单，订单级装卸可 NULL',
     callback_url VARCHAR(500) COMMENT '状态回调地址',
+    -- 第三方派单扩展（T1.3）。source_platform_code=谁派的；payer_platform_code=谁出钱（可不同）。
+    -- loading_fee_cents 是派单即锁的金额来源（整数分），给不出装卸费的第三方不允许派装卸单。
+    source_platform_code VARCHAR(50) COMMENT '派单方平台编码，回调路由依据',
+    payer_platform_code VARCHAR(50) COMMENT '出资方平台编码（可与派单方不同），品牌反查依据',
+    loading_fee_cents INT COMMENT '装卸费（整数分），is_loading=true 时必填，>0 且 ≤ 订单金额转分',
+    loading_event_id VARCHAR(128) COMMENT '确定性幂等键（现由 order_no 推导，显式落库）',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     FOREIGN KEY (tenant_id) REFERENCES tenants(id),
@@ -297,12 +303,22 @@ CREATE TABLE third_party_platforms (
     api_secret VARCHAR(255) NOT NULL COMMENT 'API Secret (用于签名验证)',
     callback_url VARCHAR(500) COMMENT '默认回调地址',
     adapter_class VARCHAR(100) DEFAULT NULL COMMENT '适配器类名，如 SaasWebhookAdapter',
-    status TINYINT DEFAULT 1 COMMENT '状态: 0-禁用, 1-启用',
+    -- 第三方派单扩展（T1.3）。owner_tenant_id 是身份权威源：API Key 唯一决定租户，
+    -- 不再读请求头 x-tenant-code（对抗式审查：消除越权面）。
+    owner_tenant_id BIGINT DEFAULT NULL COMMENT '该平台 API Key 绑定的租户 id；NULL=存量平台未迁移，apiKeyAuth 将 fail-closed',
+    subscribed_events TEXT COMMENT 'JSON 数组：订阅的出站事件类型',
+    api_secret_next VARCHAR(255) DEFAULT NULL COMMENT '密钥轮换：新 secret，双签并存窗口',
+    funding_mch_ref VARCHAR(100) DEFAULT NULL COMMENT '出资商户号配置引用（按 brand_tenant_id 路由）',
+    credit_limit_cents INT DEFAULT 10000 COMMENT '派单信用额度（整数分），默认 100 元；累计应付达阈值触发 SUSPENDED',
+    overdue_days INT DEFAULT 7 COMMENT '账龄阈值（天），超时计入欠付敞口',
+    rescue_after_days INT DEFAULT 15 COMMENT '兜底代付触发天数',
+    status TINYINT DEFAULT 1 COMMENT '状态: 0-禁用, 1-启用, 2-欠付冻结(SUSPENDED)',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_code (code),
     INDEX idx_api_key (api_key),
-    INDEX idx_status (status)
+    INDEX idx_status (status),
+    INDEX idx_owner_tenant (owner_tenant_id)
 );
 
 -- 订单回调日志表 (Order Callbacks)
@@ -323,6 +339,42 @@ CREATE TABLE order_callbacks (
     INDEX idx_order_id (order_id),
     INDEX idx_status (status),
     INDEX idx_next_retry_at (next_retry_at)
+);
+
+-- 商户号绑定审批表 (T1.3)：派单方提交绑定申请，管理员审批后才写 wechat_mch_transfer_config
+CREATE TABLE mch_bindings (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    platform_code VARCHAR(50) NOT NULL COMMENT '派单方平台编码',
+    mch_id VARCHAR(64) NOT NULL COMMENT '微信商户号',
+    app_id VARCHAR(64) NOT NULL COMMENT '微信 AppID',
+    serial_no VARCHAR(128) COMMENT '证书序列号',
+    key_ref VARCHAR(255) COMMENT '私钥/APIv3 key 的加密存储引用（不存明文）',
+    entity_name VARCHAR(255) COMMENT '商户主体名称，审批时核验与派单方企业主体一致',
+    status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending' COMMENT '审批状态',
+    approved_by BIGINT COMMENT '审批人',
+    approved_at DATETIME COMMENT '审批时间',
+    reject_reason VARCHAR(500) COMMENT '驳回原因',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_platform_status (platform_code, status),
+    INDEX idx_mch_id (mch_id)
+);
+
+-- 兜底代付追偿台账 (T1.3)：违约兜底后向出资平台追偿的记录
+CREATE TABLE rescue_claims (
+    id BIGINT PRIMARY KEY AUTO_INCREMENT,
+    platform_code VARCHAR(50) NOT NULL COMMENT '被追偿的出资平台编码',
+    obligation_id BIGINT COMMENT '关联 payout_obligations.id',
+    point_key VARCHAR(191) COMMENT '跨侧点键',
+    rescue_out_bill_no VARCHAR(128) COMMENT '兜底代付的微信商户单号',
+    amount_cents INT NOT NULL COMMENT '代付金额（整数分）',
+    status ENUM('open', 'recovered', 'written_off') DEFAULT 'open' COMMENT '追偿状态；未 recovered 不解封平台',
+    approved_by BIGINT COMMENT '兜底审批人',
+    approved_at DATETIME COMMENT '审批时间',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    INDEX idx_platform_status (platform_code, status),
+    INDEX idx_obligation (obligation_id)
 );
 
 -- 插入默认配置

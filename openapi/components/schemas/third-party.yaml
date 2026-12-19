@@ -86,6 +86,11 @@ ThirdPartyOrderCreate:
       default: false
       description: 是否需要装卸服务；true 时生成本单搬运作业标记。命名权威源=wuliu-saas（loading 词根），小蚁对齐不自定别名
       example: true
+    loading_fee_cents:
+      type: integer
+      minimum: 1
+      description: 装卸费（整数分）。派单即锁的金额来源；is_loading=true 时必填，须 >0 且 ≤ amount 转分。给不出装卸费不允许派装卸单
+      example: 1000
     stop_point_id:
       type: integer
       description: 站点级装卸的停靠点 ID（对应 wuliu-saas OpenAPI StopPoint.id）。一票多单时每点一张作业单，third_party_order_no 含该 ID 仅作幂等键，跨系统站点语义以此字段为准。无站点（订单级装卸）时可缺省
@@ -146,6 +151,21 @@ ThirdPartyOrder:
     callback_url:
       type: string
       example: "https://third-party.com/callback/order"
+    source_platform_code:
+      type: string
+      nullable: true
+      description: 派单方平台编码（谁派的），出站回调路由依据
+      example: "partner_a"
+    payer_platform_code:
+      type: string
+      nullable: true
+      description: 出资方平台编码（谁出钱，可与派单方不同），品牌反查依据
+      example: "partner_a"
+    loading_fee_cents:
+      type: integer
+      nullable: true
+      description: 装卸费（整数分），派单即锁金额
+      example: 1000
     created_at:
       type: string
       format: date-time

@@ -11,4 +11,7 @@ apiKeyAuth:
   type: apiKey
   in: header
   name: X-Api-Key
-  description: 第三方平台 API Key
+  description: >-
+    第三方平台 API Key。租户身份由 Key 绑定的 owner_tenant_id 唯一决定，
+    不接受 x-tenant-code 请求头自选租户（T1.1 决策①：消除跨租户越权面）。
+    平台未绑定租户或处于欠付冻结状态时返回 403，fail-closed。

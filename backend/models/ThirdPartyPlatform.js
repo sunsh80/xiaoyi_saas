@@ -20,13 +20,17 @@ class ThirdPartyPlatform {
 
   /**
    * 根据 API Key 查找平台
+   *
+   * T1.1：status IN (1, 2) —— 欠付冻结(2)的平台也要能查到，
+   * 让 apiKeyAuth 返回明确的 403 PLATFORM_SUSPENDED 而非笼统 401。
+   * status=0（禁用）仍视为无效 key。
    */
   static async findByApiKey(apiKey) {
     const pool = getTenantConnection('global');
     const connection = await pool.getConnection();
     try {
       const [rows] = await connection.execute(
-        `SELECT * FROM ${this.tableName} WHERE api_key = ? AND status = 1`,
+        `SELECT * FROM ${this.tableName} WHERE api_key = ? AND status IN (1, 2)`,
         [apiKey]
       );
       return rows.length > 0 ? new ThirdPartyPlatform(rows[0]) : null;

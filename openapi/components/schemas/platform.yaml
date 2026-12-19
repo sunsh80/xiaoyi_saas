@@ -1,0 +1,208 @@
+# ============================================================
+# 第三方平台管理模块 Schema - Platform / MchBinding / RescueClaim
+# 模块: platform（T1.3 数据模型增量）
+# 命名：PascalCase；请求体 *Request 后缀；响应 *Response 后缀
+# ============================================================
+
+Platform:
+  type: object
+  properties:
+    id:
+      type: integer
+      example: 1
+    name:
+      type: string
+      description: 平台名称
+      example: "伙伴A物流"
+    code:
+      type: string
+      description: 平台编码
+      example: "partner_a"
+    owner_tenant_id:
+      type: integer
+      nullable: true
+      description: API Key 唯一绑定的租户 id（身份权威源）；NULL 表示存量平台未迁移，apiKeyAuth 将 fail-closed
+      example: 10
+    subscribed_events:
+      type: array
+      nullable: true
+      description: 订阅的出站事件类型
+      items:
+        type: string
+      example: ["loading.completed", "order.cancelled"]
+    callback_url:
+      type: string
+      nullable: true
+      description: 默认回调地址
+      example: "https://partner-a.com/callback"
+    funding_mch_ref:
+      type: string
+      nullable: true
+      description: 出资商户号配置引用
+      example: "brand_10"
+    credit_limit_cents:
+      type: integer
+      description: 派单信用额度（整数分），累计应付达阈值触发 SUSPENDED
+      example: 10000
+    overdue_days:
+      type: integer
+      description: 账龄阈值（天）
+      example: 7
+    rescue_after_days:
+      type: integer
+      description: 兜底代付触发天数
+      example: 15
+    status:
+      type: integer
+      enum: [0, 1, 2]
+      description: "0-禁用, 1-启用, 2-欠付冻结(SUSPENDED)"
+      example: 1
+
+PlatformCreateRequest:
+  type: object
+  required:
+    - name
+    - code
+    - owner_tenant_id
+    - callback_url
+  properties:
+    name:
+      type: string
+      description: 平台名称
+    code:
+      type: string
+      description: 平台编码（唯一）
+    owner_tenant_id:
+      type: integer
+      description: 绑定的租户 id
+    callback_url:
+      type: string
+      description: 默认回调地址
+    subscribed_events:
+      type: array
+      items:
+        type: string
+    credit_limit_cents:
+      type: integer
+      description: 派单信用额度（整数分）
+      default: 10000
+
+MchBinding:
+  type: object
+  properties:
+    id:
+      type: integer
+      example: 1
+    platform_code:
+      type: string
+      description: 派单方平台编码
+      example: "partner_a"
+    mch_id:
+      type: string
+      description: 微信商户号
+      example: "1900000001"
+    app_id:
+      type: string
+      description: 微信 AppID
+      example: "wx1234567890"
+    serial_no:
+      type: string
+      nullable: true
+      description: 证书序列号
+    key_ref:
+      type: string
+      nullable: true
+      description: 私钥/APIv3 key 的加密存储引用（不存明文）
+    entity_name:
+      type: string
+      nullable: true
+      description: 商户主体名称（审批时核验与派单方企业主体一致）
+    status:
+      type: string
+      enum: [pending, approved, rejected]
+      description: 审批状态
+      example: "pending"
+    approved_by:
+      type: integer
+      nullable: true
+    approved_at:
+      type: string
+      format: date-time
+      nullable: true
+    reject_reason:
+      type: string
+      nullable: true
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time
+
+MchBindingApplyRequest:
+  type: object
+  required:
+    - mch_id
+    - app_id
+    - entity_name
+  properties:
+    mch_id:
+      type: string
+      description: 微信商户号
+    app_id:
+      type: string
+      description: 微信 AppID
+    serial_no:
+      type: string
+      description: 证书序列号
+    encrypted_key:
+      type: string
+      description: 加密后的私钥与 APIv3 key（KMS/加密存储，禁止明文）
+    entity_name:
+      type: string
+      description: 商户主体名称（须与派单方企业主体一致）
+
+RescueClaim:
+  type: object
+  properties:
+    id:
+      type: integer
+      example: 1
+    platform_code:
+      type: string
+      description: 被追偿的出资平台编码
+      example: "partner_a"
+    obligation_id:
+      type: integer
+      nullable: true
+      description: 关联 payout_obligations.id
+    point_key:
+      type: string
+      nullable: true
+      description: 跨侧点键
+    rescue_out_bill_no:
+      type: string
+      nullable: true
+      description: 兜底代付的微信商户单号
+    amount_cents:
+      type: integer
+      description: 代付金额（整数分）
+      example: 1000
+    status:
+      type: string
+      enum: [open, recovered, written_off]
+      description: 追偿状态；未 recovered 不解封平台
+      example: "open"
+    approved_by:
+      type: integer
+      nullable: true
+    approved_at:
+      type: string
+      format: date-time
+      nullable: true
+    created_at:
+      type: string
+      format: date-time
+    updated_at:
+      type: string
+      format: date-time

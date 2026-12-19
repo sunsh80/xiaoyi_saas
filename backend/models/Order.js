@@ -1,5 +1,38 @@
 const { getTenantConnection } = require('../middleware/tenant');
 
+/**
+ * T1.2：把 tenantCode（字符串）解析为 tenant_id（数字）。
+ *
+ * 背景：所有租户 pool 指向同一 MySQL 库（tenant.js:15-29），pool 隔离是假的，
+ * 必须在 SQL 里显式带 tenant_id。但历史调用点传的是 tenantCode 字符串，
+ * 且 'global' 是系统级调用（SaaS webhook / 微信支付回调跨租户找单，合法）。
+ *
+ * 规则：
+ *   - 'global' → null（不过滤，系统级特权调用，仅内部服务使用）
+ *   - 数字 id  → 原值（apiKeyAuth 已解析为 owner_tenant_id 的场景）
+ *   - 租户码字符串 → 查 tenants 表拿 id
+ *   - 查不到 → -1（fail-closed：tenant_id = -1 匹配不到任何订单，绝不退化成不过滤）
+ */
+async function resolveTenantId(tenantCode) {
+  if (tenantCode === 'global') return null;
+  if (tenantCode === null || tenantCode === undefined || tenantCode === '') return -1;
+  if (Number.isInteger(tenantCode)) return tenantCode;
+  if (/^\d+$/.test(String(tenantCode))) return Number(tenantCode);
+  const pool = getTenantConnection('global');
+  const connection = await pool.getConnection();
+  try {
+    const [rows] = await connection.execute(
+      'SELECT id FROM tenants WHERE tenant_code = ? AND status = 1',
+      [tenantCode]
+    );
+    return rows.length > 0 ? Number(rows[0].id) : -1;
+  } catch {
+    return -1;
+  } finally {
+    connection.release();
+  }
+}
+
 class Order {
   static tableName = 'orders';
 
@@ -29,6 +62,11 @@ class Order {
     this.point_kind = data.point_kind || null;
     this.plate_number = data.plate_number || null;
     this.callback_url = data.callback_url;
+    // T1.3 第三方派单扩展字段
+    this.source_platform_code = data.source_platform_code || null;
+    this.payer_platform_code = data.payer_platform_code || null;
+    this.loading_fee_cents = data.loading_fee_cents == null ? null : Number(data.loading_fee_cents);
+    this.loading_event_id = data.loading_event_id || null;
     this.created_at = data.created_at;
     this.updated_at = data.updated_at;
   }
@@ -37,13 +75,19 @@ class Order {
    * 根据 ID 查找订单
    */
   static async findById(orderId, tenantCode) {
+    const tenantId = await resolveTenantId(tenantCode);
     const pool = getTenantConnection(tenantCode);
     const connection = await pool.getConnection();
     try {
-      const [rows] = await connection.execute(
-        `SELECT * FROM ${this.tableName} WHERE id = ?`,
-        [orderId]
-      );
+      const [rows] = tenantId === null
+        ? await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE id = ?`,
+            [orderId]
+          )
+        : await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE id = ? AND tenant_id = ?`,
+            [orderId, tenantId]
+          );
       return rows.length > 0 ? new Order(rows[0]) : null;
     } finally {
       connection.release();
@@ -54,13 +98,19 @@ class Order {
    * 根据订单号查找订单
    */
   static async findByOrderNo(orderNo, tenantCode) {
+    const tenantId = await resolveTenantId(tenantCode);
     const pool = getTenantConnection(tenantCode);
     const connection = await pool.getConnection();
     try {
-      const [rows] = await connection.execute(
-        `SELECT * FROM ${this.tableName} WHERE order_no = ?`,
-        [orderNo]
-      );
+      const [rows] = tenantId === null
+        ? await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE order_no = ?`,
+            [orderNo]
+          )
+        : await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE order_no = ? AND tenant_id = ?`,
+            [orderNo, tenantId]
+          );
       return rows.length > 0 ? new Order(rows[0]) : null;
     } finally {
       connection.release();
@@ -71,13 +121,19 @@ class Order {
    * 根据第三方订单号查找订单
    */
   static async findByThirdPartyOrderNo(thirdPartyOrderNo, tenantCode) {
+    const tenantId = await resolveTenantId(tenantCode);
     const pool = getTenantConnection(tenantCode);
     const connection = await pool.getConnection();
     try {
-      const [rows] = await connection.execute(
-        `SELECT * FROM ${this.tableName} WHERE third_party_order_no = ?`,
-        [thirdPartyOrderNo]
-      );
+      const [rows] = tenantId === null
+        ? await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE third_party_order_no = ?`,
+            [thirdPartyOrderNo]
+          )
+        : await connection.execute(
+            `SELECT * FROM ${this.tableName} WHERE third_party_order_no = ? AND tenant_id = ?`,
+            [thirdPartyOrderNo, tenantId]
+          );
       return rows.length > 0 ? new Order(rows[0]) : null;
     } finally {
       connection.release();
@@ -497,6 +553,7 @@ class Order {
    * 更新订单信息（静态方法）
    */
   static async update(orderId, updateData, tenantCode) {
+    const tenantId = await resolveTenantId(tenantCode);
     const pool = getTenantConnection(tenantCode);
     const connection = await pool.getConnection();
     try {
@@ -514,10 +571,19 @@ class Order {
 
       values.push(orderId);  // WHERE 子句参数
 
-      await connection.execute(
-        `UPDATE ${this.tableName} SET ${fields.join(', ')} WHERE id = ?`,
-        values
-      );
+      // T1.2：WHERE 带 tenant_id，防止跨租户改单
+      if (tenantId === null) {
+        await connection.execute(
+          `UPDATE ${this.tableName} SET ${fields.join(', ')} WHERE id = ?`,
+          values
+        );
+      } else {
+        values.push(tenantId);
+        await connection.execute(
+          `UPDATE ${this.tableName} SET ${fields.join(', ')} WHERE id = ? AND tenant_id = ?`,
+          values
+        );
+      }
 
       // 返回更新后的订单
       return await this.findById(orderId, tenantCode);
@@ -785,6 +851,10 @@ class Order {
       stop_point_id: this.stop_point_id || null,
       point_kind: this.point_kind || null,
       callback_url: this.callback_url,
+      source_platform_code: this.source_platform_code || null,
+      payer_platform_code: this.payer_platform_code || null,
+      loading_fee_cents: this.loading_fee_cents == null ? null : Number(this.loading_fee_cents),
+      loading_event_id: this.loading_event_id || null,
       created_at: this.created_at,
       updated_at: this.updated_at
     };
@@ -795,30 +865,34 @@ class Order {
  * 按日期范围查询订单（用于对账）
  */
 Order.findByDateRange = async function(startDate, endDate, tenantCode, options = {}) {
+  const tenantId = await resolveTenantId(tenantCode);
+  const scoped = tenantId !== null;
   const pool = getTenantConnection(tenantCode);
   const connection = await pool.getConnection();
   try {
     const limit = parseInt(options.limit) || 20;
     const offset = parseInt(options.offset) || 0;
+    const tenantClause = scoped ? ' AND tenant_id = ?' : '';
 
+    const listParams = scoped ? [startDate, endDate, tenantId] : [startDate, endDate];
     const [rows] = await connection.execute(
       `SELECT * FROM ${this.tableName}
-       WHERE created_at >= ? AND created_at < ?
+       WHERE created_at >= ? AND created_at < ?${tenantClause}
        ORDER BY created_at DESC
        LIMIT ${limit} OFFSET ${offset}`,
-      [startDate, endDate]
+      listParams
     );
 
     const [countResult] = await connection.execute(
       `SELECT COUNT(*) as total FROM ${this.tableName}
-       WHERE created_at >= ? AND created_at < ?`,
-      [startDate, endDate]
+       WHERE created_at >= ? AND created_at < ?${tenantClause}`,
+      listParams
     );
 
     const [sumResult] = await connection.execute(
       `SELECT COALESCE(SUM(amount), 0) as total_amount FROM ${this.tableName}
-       WHERE created_at >= ? AND created_at < ?`,
-      [startDate, endDate]
+       WHERE created_at >= ? AND created_at < ?${tenantClause}`,
+      listParams
     );
 
     return {

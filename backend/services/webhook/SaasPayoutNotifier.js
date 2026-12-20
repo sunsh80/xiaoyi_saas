@@ -29,6 +29,48 @@ const DEFAULT_TARGET =
   'https://api.ifyes.top/api/webhook/incoming/xiaoyi/payout-paid';
 const RETRY_DELAYS_MS = [1000, 2000, 4000];
 const EVENT_TYPE = 'order.loading.payable.paid';
+const LEGACY_CODE = 'saas';
+
+/**
+ * T4.3：按品牌反查出资平台，解析 paid 回执目标。
+ * 双轨：SaaS 保留旧 URL + 旧签名（接收端在另一仓库）；第三方走平台 callback_url + v2。
+ */
+async function resolvePaidTarget(pointKeys) {
+  let connection;
+  try {
+    const pool = getTenantConnection('global');
+    connection = await pool.getConnection();
+    const marks = pointKeys.map(() => '?').join(',');
+    const [rows] = await connection.execute(
+      `SELECT brand_tenant_id FROM payout_obligations WHERE point_key IN (${marks}) LIMIT 1`,
+      pointKeys
+    );
+    if (!rows.length || !(Number(rows[0].brand_tenant_id) > 0)) {
+      return { ok: false, code: 'BRAND_UNAVAILABLE' };
+    }
+    const brand = Number(rows[0].brand_tenant_id);
+    const [platforms] = await connection.execute(
+      `SELECT code, api_secret, api_secret_next, callback_url, status
+       FROM third_party_platforms WHERE owner_tenant_id = ? AND status = 1 LIMIT 1`,
+      [brand]
+    );
+    if (!platforms.length || !platforms[0].api_secret) {
+      return { ok: false, code: 'PLATFORM_UNAVAILABLE' };
+    }
+    const p = platforms[0];
+    const legacy = p.code === LEGACY_CODE;
+    const url = legacy ? targetUrl() : (p.callback_url || null);
+    if (!url) return { ok: false, code: 'NO_CALLBACK_URL' };
+    return {
+      ok: true, url, legacy,
+      secrets: [p.api_secret, p.api_secret_next].filter(Boolean),
+    };
+  } catch (e) {
+    return { ok: false, code: 'TARGET_RESOLVE_FAILED', message: e.message };
+  } finally {
+    if (connection) connection.release();
+  }
+}
 
 function targetUrl() {
   return process.env.XIAOYI_PAYOUT_PAID_URL || DEFAULT_TARGET;
@@ -99,15 +141,17 @@ async function loadPoints(pointKeys) {
  * @param {{outBillNo: string, pointKeys: string[]}} params
  * @returns {Promise<{ok:boolean, code?:string, delivered?:boolean}>}
  */
-async function notifyPaid(params = {}) {
+async function notifyPaid(params = {}, httpClient = axios) {
   const { outBillNo, pointKeys } = params;
   if (!outBillNo || !Array.isArray(pointKeys) || pointKeys.length === 0) {
     return { ok: false, code: 'INVALID_PARAMS' };
   }
-  const secret = process.env.XIAOYI_WEBHOOK_SECRET || '';
-  if (!secret) {
-    await writeAudit('order.paid-notify-fail', outBillNo, pointKeys, 'secret_missing');
-    return { ok: false, code: 'SECRET_MISSING' };
+
+  // T4.3：按品牌反查出资平台（不再用环境单密钥 + 写死 SaaS URL）
+  const target = await resolvePaidTarget(pointKeys);
+  if (!target.ok) {
+    await writeAudit('order.paid-notify-fail', outBillNo, pointKeys, target.code);
+    return { ok: false, code: target.code };
   }
 
   const points = await loadPoints(pointKeys);
@@ -118,8 +162,12 @@ async function notifyPaid(params = {}) {
   };
   const rawBody = JSON.stringify(payload);
   const timestamp = String(Math.floor(Date.now() / 1000));
-  const signature = buildSignature(secret, timestamp, rawBody);
   const eventId = eventIdFor(outBillNo);
+  // 双轨签名：SaaS 旧串；第三方 v2（eventId 进签名）
+  const Sign = require('../../utils/webhookSign');
+  const signature = target.legacy
+    ? buildSignature(target.secrets[0], timestamp, rawBody)
+    : Sign.sign(target.secrets[0], timestamp, eventId, rawBody);
   const headers = {
     'Content-Type': 'application/json',
     'X-Event-ID': eventId,
@@ -130,7 +178,7 @@ async function notifyPaid(params = {}) {
   let lastError = '';
   for (let attempt = 0; attempt <= RETRY_DELAYS_MS.length; attempt++) {
     try {
-      const res = await axios.post(targetUrl(), rawBody, {
+      const res = await httpClient.post(target.url, rawBody, {
         headers,
         timeout: 8000,
         validateStatus: () => true,
@@ -151,6 +199,7 @@ async function notifyPaid(params = {}) {
 
 module.exports = {
   notifyPaid,
+  resolvePaidTarget,
   buildSignature,
   eventIdFor,
   targetUrl,

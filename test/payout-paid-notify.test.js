@@ -67,7 +67,8 @@ test('⑤ 出站纪律：密钥缺失留痕、失败不抛、审计事件成对'
   const src = read('backend/services/webhook/SaasPayoutNotifier.js');
   assert.match(src, /order\.paid-notify-fail/);
   assert.match(src, /order\.paid-notify/);
-  assert.match(src, /secret_missing/);
+  // T4.3：单环境密钥改为按品牌反查平台，密钥缺失归入 PLATFORM_UNAVAILABLE
+  assert.match(src, /PLATFORM_UNAVAILABLE/);
   assert.match(src, /return \{ ok: false, code: 'DELIVERY_FAILED'/);
   assert.match(src, /validateStatus: \(\) => true/);
   assert.match(src, /timeout: 8000/);

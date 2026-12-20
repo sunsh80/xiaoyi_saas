@@ -32,7 +32,8 @@ test('Q2 Order.create 的 INSERT 列与占位符数量严格一致（错位会 5
   const colCount = cols[1].split(',').map(s => s.trim()).filter(Boolean).length;
   const placeholderCount = (values[1].match(/\?/g) || []).length;
   assert.strictEqual(colCount, placeholderCount, `列 ${colCount} vs 占位符 ${placeholderCount}`);
-  assert.strictEqual(colCount, 24);
+  // T2.2 派单即锁新增 4 列（source/payer platform, loading_fee_cents, loading_event_id）：24 → 28
+  assert.strictEqual(colCount, 28);
   assert.match(cols[1], /plate_number/);
   assert.ok(block.includes('orderData.plate_number || null'));
 });
@@ -44,7 +45,8 @@ test('Q3 Order 构造函数暴露 plate_number（详情接口能返回给小程�
 
 test('Q4 ThirdPartyOrderController 接收并归一 plate_number，空值落 null', () => {
   const src = read('backend/controllers/ThirdPartyOrderController.js');
-  assert.match(src, /plate_number\s*$/m);
+  // T2.2 解构新增 loading_fee_cents/payer_platform_code，plate_number 不再是最后一项
+  assert.match(src, /plate_number\s*,/m);
   assert.match(src, /plate_number: plate_number \? String\(plate_number\)\.trim\(\)\.slice\(0, 32\) : null/);
   assert.match(src, /pickup_time: pickup_time \|\| null/);
   assert.match(src, /delivery_time: delivery_time \|\| null/);

@@ -357,7 +357,7 @@ function verifySignature(eventType, timestamp, data, signature, apiSecret) {
 
 ### 回调响应
 
-第三方需返回 HTTP 200 表示接收成功，否则系统会重试（最多 3 次，指数退避）。
+第三方需返回 HTTP 200 表示接收成功，否则系统会重试（最多 3 次，退避 1s/2s/4s）。
 
 > **注意**：下方「作业完成上报」方向与本章相反——本章是**小蚁 → 第三方**的状态回调（发往 `callback_url`），下章是**小蚁 → SaaS 平台**的装卸作业事实出站，签名串格式不同，不可混用。
 
@@ -572,7 +572,7 @@ A: `third_party_order_no` 用于第三方平台与小蚁搬运的订单对账，
 
 ### Q: 回调失败怎么办？
 
-A: 系统会自动重试，最多 3 次，采用指数退避策略（1分钟、2分钟、4分钟）。
+A: 系统会自动重试，最多 3 次，退避间隔为 1 秒、2 秒、4 秒（不是分钟）。详见附录 A.4。
 
 ### Q: 如何测试回调？
 
@@ -594,3 +594,66 @@ A: 元（人民币），保留两位小数。
 
 **文档版本**: v1.0  
 **最后更新**: 2026-07-24
+
+---
+
+## 附录 A：第三方租户派单扩展（2026-12-20，v2 契约）
+
+> 本章描述**新增第三方租户**的派单 + 资金闭环能力。上方正文的 SaaS 链路保持不变（双轨并存）。
+
+### A.1 身份模型（重要变更）
+
+- 租户身份由 **API Key 唯一决定**（平台 `owner_tenant_id`），**不再接受 `x-tenant-code` 请求头**。传了也会被忽略。
+- 平台欠付冻结（status=2）或未绑定租户 → 403 fail-closed。
+
+### A.2 派单即锁（装卸单）
+
+`POST /api/v1/orders` 新增字段：
+
+| 字段 | 类型 | 必填 | 说明 |
+|---|---|---|---|
+| `loading_fee_cents` | integer | is_loading=true 时必填 | 装卸费（整数分），`>0` 且 ≤ 订单金额转分。派单时即锁定应付，工人出发前资金承诺已确立 |
+| `payer_platform_code` | string | 否 | 出资方平台编码，默认等于派单方；服务端据此反查品牌（商户号路由键） |
+
+- 派单落库时同步写 `payout_obligations`（`status=payable`、无身份）。挂账失败订单回滚为 cancelled，不会留"有单无账"。
+- 取消订单同步 `voidObligation`，防止工人没干活却挂着应付。
+
+### A.3 统一回调签名 v2（新第三方）
+
+出站回调 Header：`X-Timestamp` / `X-Event-ID` / `X-Signature`
+
+```
+signed = `${timestamp}.${eventId}.${rawBody}`
+sig    = sha256=<HMAC-SHA256(api_secret, signed).hex()>
+```
+
+- 时间戳双向容差 300 秒（太旧/太新都拒）。
+- 原始 body 字节级签名，接收端必须用 rawBody 验签，不要重新序列化 JSON。
+- `timingSafeEqual` 常量时间比较。
+- 密钥轮换：接收端可配置新旧两个 secret，任一验过即可。
+- **注意**：上方正文 §3 与「状态回调」的旧算法 `${eventType}.${timestamp}.${JSON(data)}` 是 SaaS 遗留链路，不可与本 v2 混用。
+
+### A.4 状态回调事件（已接通）
+
+`order.assigned` / `order.in_progress` / `order.completed` / `order.cancelled` 四类事件由小蚁主动推送到平台 `callback_url`。
+失败重投：退避 `[1000, 2000, 4000]` 毫秒（即 1s/2s/4s，**不是分钟**），3 次后转死信可由管理员重放。
+
+### A.5 应付通知与校准（平台→小蚁）
+
+`POST /api/v1/webhook/incoming/:platform_code/payable`（v2 签名，品牌服务端反查）：
+
+| 场景 | 处理 |
+|---|---|
+| 金额 == 已锁金额 | no-op 幂等回放 |
+| 差额 ≤ ±10% | void 原应付 + 按通知金额重挂，写审计 |
+| 差额 > ±10% | 挂起等待管理员审批，不动账本 |
+| 已 paid/void 的应付 | 409 不允许校准 |
+
+body 若带 `brand_tenant_id` 且与平台绑定租户不符 → 400。
+
+### A.6 资金闭环
+
+- 谁给钱谁用自己商户号（`wechat_mch_transfer_config` 按 `brand_tenant_id` 路由），小蚁不垫资不托管。
+- 真实出金需**双开关**：全局 `XIAOYI_PAYOUT_REAL=true` **且** 该品牌 `dry_run=0`；新接入默认 `dry_run=1`（演练）。
+- 商户号绑定走**人工审批**，不自助；审批通过后默认仍是演练，真发需管理员单独打开。
+- 欠付风控：累计应付达信用额度（默认 100 元）→ 平台冻结停派；工人可查应付、平台催缴、必要时管理员审批兜底代付并向出资方追偿。

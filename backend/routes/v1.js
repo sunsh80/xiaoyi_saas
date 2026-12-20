@@ -9,6 +9,7 @@ const WechatPayController = require('../controllers/WechatPayController');
 const MchTransferController = require('../controllers/MchTransferController');
 const MchTransferAuthorizationController = require('../controllers/MchTransferAuthorizationController');
 const WebhookIncomingController = require('../controllers/WebhookIncomingController');
+const PlatformPayableController = require('../controllers/PlatformPayableController');
 
 // 租户中间件（T1.1：API Key 唯一决定租户）
 //
@@ -87,5 +88,7 @@ router.post('/payouts/requests', apiKeyAuth, MchTransferController.requestPayout
 router.post('/webhook/incoming/:platform_code', WebhookIncomingController.receive);
 // SaaS 应付/冲销通知（HMAC 对称校验，落通用发放账本，不经过状态映射适配器）
 router.post('/webhook/incoming/saas/payable', MchTransferController.receivePayable);
+// T4.1 第三方平台应付通知（v2 签名，品牌服务端反查，校准通道）
+router.post('/webhook/incoming/:platform_code/payable', PlatformPayableController.receive);
 
 module.exports = router;

@@ -21,6 +21,8 @@ const DOC_PATH = path.join(ROOT, 'docs', '第三方租户API接口文档.md');
 const LEGACY_PATH = path.join(ROOT, 'docs', '第三方订单API接入指南.md');
 const V1_ROUTES = path.join(ROOT, 'backend', 'routes', 'v1.js');
 const CALLBACK_SERVICE = path.join(ROOT, 'backend', 'services', 'StatusCallbackService.js');
+const SELF_SERVICE = path.join(ROOT, 'backend', 'services', 'PlatformSelfService.js');
+const ORDER_CONTROLLER = path.join(ROOT, 'backend', 'controllers', 'ThirdPartyOrderController.js');
 const ORDER_SCHEMA = path.join(ROOT, 'openapi', 'components', 'schemas', 'third-party.yaml');
 
 const read = (p) => fs.readFileSync(p, 'utf8');
@@ -72,7 +74,7 @@ test('① 对外文档存在、自包含且标注唯一权威与版本', () => {
   assert.ok(fs.existsSync(DOC_PATH));
   assert.ok(DOC.length > 12000, '文档须自包含，不得是空壳/链接列表');
   assert.match(DOC, /唯一对外权威接口文档/);
-  assert.match(DOC, /版本 \*\*v3\.2\*\*/);
+  assert.match(DOC, /版本 \*\*v3\.3\*\*/);
   assert.match(DOC, /https:\/\/api\.xiaoyibanyun\.com\/api\/v1/);
   for (const h of ['认证与凭据', '端点速查', '状态回调', '错误码汇总', '联调与上线检查清单', 'SDK 示例']) {
     assert.ok(DOC.includes(h), `缺少章节 ${h}`);
@@ -163,6 +165,8 @@ test('⑧ 错误码、风控承诺与联调清单齐备', () => {
     'PLATFORM_SUSPENDED', 'PLATFORM_NOT_MIGRATED', 'TENANT_NOT_ACTIVE',
     'INVALID_SIGNATURE', 'MISSING_LOADING_FEE', 'LOADING_FEE_EXCEEDS_AMOUNT',
     'PAYER_BRAND_UNRESOLVED', 'OBLIGATION_NOT_CALIBRATABLE', 'BRAND_MISMATCH',
+    'PLATFORM_CODE_MISMATCH', 'ENTITY_NAME_MISMATCH', 'CREDENTIAL_NOT_ACCEPTED',
+    'OWNER_TENANT_NOT_BOUND',
   ]) {
     assert.ok(DOC.includes(code), `对外文档缺少错误码 ${code}`);
   }
@@ -178,4 +182,53 @@ test('⑨ 旧指南必须带勿对外横幅并指向新文档', () => {
   assert.match(LEGACY, /唯一对外权威/);
   assert.match(LEGACY, /第三方租户API接口文档\.md/);
   assert.match(LEGACY, /不适用于新接入的第三方租户/);
+});
+
+// v3.3：2026-12-20 真实第三方接入联调（品牌键统一 76）暴露的口径差距。
+// 判据仍从代码动态取真值，不抄一份清单，防止文档再次与实现漂移。
+test('⑩ 品牌键口径与实现一致，且对外文档已讲清资金链前提', () => {
+  const svc = read(SELF_SERVICE);
+  const ctrl = read(ORDER_CONTROLLER);
+  // 真值①：发放汇总的品牌只从平台 owner 反查，调用方不能传品牌
+  assert.match(svc, /brand\s*=\s*Number\(platform\s*&&\s*platform\.owner_tenant_id\)/);
+  // 真值②：商户主体名由绑定租户的 name 反查，绝不用 body 声明
+  assert.match(svc, /SELECT name FROM tenants WHERE id = \?/);
+  // 真值③：payer 不传/等于自己时取当前租户；显式指定时取该平台 owner
+  assert.match(ctrl, /return req\.currentTenant\.id/);
+  assert.match(ctrl, /return payer\.owner_tenant_id/);
+
+  for (const s of [
+    '2.4 品牌键与资金链前提', 'brand_tenant_id', 'owner_tenant_id',
+    '商户号路由', '欠付', '发放汇总', '不接受第三方以任何请求参数指定',
+  ]) {
+    assert.ok(DOC.includes(s), `对外文档缺少品牌键口径 ${s}`);
+  }
+  // 两处自检真值必须与自助接口实际响应形状一致
+  assert.match(DOC, /data\.platform\.owner_tenant_id/);
+  assert.match(DOC, /data\.brand_tenant_id/);
+  assert.match(DOC, /派单 201/);
+});
+
+test('⑪ 真实接入暴露的 8 处口径已补齐（错误码从代码提取）', () => {
+  const svc = read(SELF_SERVICE);
+  for (const code of [
+    'PLATFORM_CODE_MISMATCH', 'ENTITY_NAME_MISMATCH',
+    'CREDENTIAL_NOT_ACCEPTED', 'OWNER_TENANT_NOT_BOUND',
+  ]) {
+    assert.ok(svc.includes(code), `PlatformSelfService 应含错误码 ${code}`);
+    assert.ok(DOC.includes(code), `对外文档缺少错误码 ${code}`);
+  }
+  // 真值：回调服务不读 subscribed_events，故文档不得把它写成可用的事件过滤
+  assert.ok(!read(CALLBACK_SERVICE).includes('subscribed_events'),
+    '回调服务若已实现订阅过滤，须同步改文档与判据');
+  assert.match(DOC, /不以此字段过滤/);
+  // 状态回调端点要求、异步语义、遗留路由边界
+  assert.match(DOC, /专门接收本类状态回调的端点/);
+  assert.match(DOC, /不要复用小蚁遗留的/);
+  assert.match(DOC, /业务响应（如取消订单返回 200）不代表回调已送达/);
+  assert.match(DOC, /`saas` 是遗留专用路由/);
+  // 接入前四项核对与六例最小自检
+  assert.match(DOC, /接入前四项核对/);
+  assert.match(DOC, /最小鉴权自检（六例/);
+  assert.match(DOC, /专属状态回调端点/);
 });

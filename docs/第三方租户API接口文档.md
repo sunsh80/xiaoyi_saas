@@ -1,10 +1,12 @@
 # 小蚁搬运 · 第三方租户派单 API 接口文档
 
-> **对外交付版** ｜ 版本 **v3.2** ｜ 生效日期 **2026-12-20** ｜ 适用对象：接入小蚁搬运的第三方派单平台（技术对接人 / 后端开发 / 财务对账）
+> **对外交付版** ｜ 版本 **v3.3** ｜ 生效日期 **2026-12-20** ｜ 适用对象：接入小蚁搬运的第三方派单平台（技术对接人 / 后端开发 / 财务对账）
 >
 > 本文档是**唯一对外权威接口文档**，自包含、口径唯一。小蚁平台内部另有《第三方订单 API 接入指南》用于历史链路与实现参考，**不作为交付物**；如两者有出入，以本文档为准。
 >
 > 契约变更会提前通知并保留兼容窗口；签名算法、密钥轮换与回调重试口径见第 7 章。
+>
+> **v3.3 修订说明**：依据 2026-12-20 一次真实第三方接入联调（品牌键统一、派单即锁、状态回调、商户号路由全链实证）补齐 8 处口径 —— 品牌键与资金链前提（2.4）、平台归属错误码、自助配置响应示例、订阅事件的实际行为、商户主体名反查、状态回调端点要求、应付通知路由边界、联调前四项核对。均为口径澄清，接口与字段不变。
 
 ---
 
@@ -16,11 +18,14 @@
 | 财务 / 结算 | 第 3 章金额口径、第 6.3 节、第 9 章 |
 | 运维 / 安全 | 第 2、7、10 章 |
 
-**三个最容易接错的地方**（务必先看）：
+**四个最容易接错的地方**（务必先看）：
 
 1. 租户身份**只由 `X-Api-Key` 决定**，不需要也不接受 `x-tenant-code` 请求头（详见 2.2）。
 2. 回调签名是 **v2 `${timestamp}.${eventId}.${rawBody}`**，必须用**原始请求体**验签，不要重新序列化 JSON（详见 7.2）。
 3. 装卸费 `loading_fee_cents` 单位是**整数分**，订单 `amount` 单位是**元**，两者不同（详见 3.2）。
+4. **品牌键由小蚁服务端反查，不是你传的参数**：它决定商户号路由与欠付归属，接入前必须确认已绑定租户与商户主体一致（详见 2.4）。
+
+**接入前四项核对**（缺一项就会出现「派单成功但资金链悬空 / 回调重投至死信」）：① 平台已激活且 Key 与 `{code}` 一致；② 商户号绑定已审批且品牌键匹配；③ `callback_url` 是能收 v2 状态回调的**专属端点**；④ 演练态 `dry_run=1` 已确认。自检步骤见第 11 章。
 
 ---
 
@@ -79,7 +84,7 @@ Content-Type: application/json
 
 - **API Key 唯一决定租户身份**：Key 绑定平台所归属的租户，订单归属、回调路由、商户号路由、账本品牌全部据此反查。
 - **不接受 `x-tenant-code` 请求头**。传了会被忽略，不会改变租户归属；请勿依赖它做多租户切换。
-- 路径参数 `{code}` 必须等于 Key 所属平台编码，否则返回 403（防止 A 平台改 B 平台配置）。
+- 路径参数 `{code}` 必须等于 Key 所属平台编码，否则返回 **403 `PLATFORM_CODE_MISMATCH`**（防止 A 平台改 B 平台配置）。例如用 A 的 Key 调 `GET /platforms/b_code` 会被拒，即使 b_code 真实存在。
 
 失败判定一律 **fail-closed**：
 
@@ -95,6 +100,36 @@ Content-Type: application/json
 - 两者只在审批结果中一次性展示，之后任何接口都不回显（含 `GET /platforms/{code}`）。请存入密钥管理系统，不要写进代码仓库、前端或日志。
 - 支持**双密钥轮换**：轮换窗口内小蚁接收端同时接受新旧 `api_secret`，你侧可先配置新密钥再切换，无需停机。轮换排期请与小蚁管理员约定。
 - 凭据疑似泄露时立即联系小蚁管理员重置，重置后旧凭据即时失效。
+
+### 2.4 品牌键与资金链前提（接入前必读）
+
+小蚁侧有一个**品牌键**：`brand_tenant_id`。它由服务端反查得出，**不接受第三方以任何请求参数指定**：
+
+```
+brand_tenant_id ≡ 你的 API Key 所属平台绑定的租户 id
+```
+
+它同时决定四件事，任何一件对不上，链路就会「看起来成功、实际悬空」：
+
+| 由品牌键决定 | 具体表现 |
+|---|---|
+| 派单即锁的应付归属 | `loading_fee_cents` 锁定的应付挂在该品牌名下 |
+| 商户号路由 | 发放时按品牌键查找商户号配置；查不到则该品牌资金链不可用 |
+| 欠付 / 停派 / 追偿归属 | 敞口按平台维度汇总，追偿台账与解封判定都依赖该归属 |
+| 发放汇总 | `GET /platforms/{code}/payouts` 返回的 `brand_tenant_id` 即此值 |
+
+**因此接入前必须完成**：
+
+1. 小蚁侧已存在与你企业主体一致的**绑定租户**，且你的平台 Key 绑定到该租户（由小蚁管理员在入驻 / 审批环节完成）。
+2. 商户号绑定申请已通过**人工审批**，且商户主体名称与小蚁侧绑定租户名称一致；主体名由小蚁服务端反查核验，不接受自行声明（见 6.2）。
+3. 若通过 `payer_platform_code` 指定其他出资方，品牌键取**该出资方平台**绑定的租户，同样要求该平台已激活且已绑定租户。
+
+**自检口径**（两处返回值必须一致，且与你侧预期的品牌主体一致）：
+
+- `GET /api/v1/platforms/{code}` → `data.platform.owner_tenant_id`
+- `GET /api/v1/platforms/{code}/payouts` → `data.brand_tenant_id`
+
+未绑定租户时，派单接口会返回 403 `PLATFORM_NOT_MIGRATED`；商户号配置缺失时**派单与挂账仍会成功**，但发放路由找不到配置，请在联调阶段用 `GET /platforms/{code}/payouts` 与小蚁管理员共同确认，不要把「派单 201」当成资金链已打通。
 
 ---
 
@@ -189,7 +224,7 @@ Content-Type: application/json
 | `callback_url` | string | 否 | 覆盖平台默认回调地址（仅对本次订单生效） |
 | `is_loading` | boolean | 否 | 是否需要装卸服务，默认 `false` |
 | `loading_fee_cents` | integer | `is_loading=true` 时**必填** | 装卸费（**整数分**），> 0 且 ≤ 订单金额转分 |
-| `payer_platform_code` | string | 否 | 出资方平台编码，**默认等于派单方**；填其他平台时须为已激活且已绑定租户的平台 |
+| `payer_platform_code` | string | 否 | 出资方平台编码，**默认等于派单方**；填其他平台时须为已激活且已绑定租户的平台，此时品牌键取该出资方平台绑定的租户（见 2.4） |
 | `stop_point_id` | integer | 否 | 站点级装卸的停靠点 ID（一票多单时每点一张作业单）；无站点（订单级装卸）时缺省 |
 | `point_kind` | `pickup` / `delivery` | 否 | 逐点装卸点类型；同一停靠点可同时有装货点与卸货点，配合 `stop_point_id` 精确关账；存量订单级装卸可缺省 |
 | `plate_number` | string | 否 | 进场车辆车牌（邻近派发场景透传），最长 32 字符 |
@@ -340,9 +375,33 @@ curl "https://api.xiaoyibanyun.com/api/v1/orders/reconciliation?startDate=2026-1
 |---|---|---|
 | `name` | string | 平台名称 |
 | `callback_url` | string \| null | 默认回调地址 |
-| `subscribed_events` | string[] | 订阅的出站事件类型 |
+| `subscribed_events` | string[] | **预留的出站事件声明**；当前出站回调按 7.3 的事件全集推送，**不以此字段过滤**，请勿依赖它裁剪事件 |
 
-带 `status`、`credit_limit_cents`、`overdue_days`、`rescue_after_days`、`api_key`、`api_secret`、`dry_run` 等字段**一律 400**（管理员专属）。`{code}` 与 Key 所属平台不符返回 403。
+带 `status`、`credit_limit_cents`、`overdue_days`、`rescue_after_days`、`api_key`、`api_secret`、`dry_run` 等字段**一律 400**（管理员专属）。`{code}` 与 Key 所属平台不符返回 403 `PLATFORM_CODE_MISMATCH`。
+
+`GET /api/v1/platforms/{code}` 响应示例（**不回显任何密钥**）：
+
+```json
+{
+  "success": true,
+  "data": {
+    "platform": {
+      "id": 4,
+      "code": "partner_a",
+      "name": "示例派单平台",
+      "owner_tenant_id": 10,
+      "callback_url": "https://your-domain.com/callback/order",
+      "subscribed_events": ["order.assigned", "order.in_progress", "order.completed", "order.cancelled", "order.loading.payable.overdue"],
+      "credit_limit_cents": 10000,
+      "overdue_days": 7,
+      "rescue_after_days": 15,
+      "status": 1
+    }
+  }
+}
+```
+
+其中 `owner_tenant_id` 就是 2.4 的品牌键，是接入自检的第一处真值。
 
 ### 6.2 提交商户号绑定申请 `POST /platforms/{code}/mch-apply`
 
@@ -350,11 +409,11 @@ curl "https://api.xiaoyibanyun.com/api/v1/orders/reconciliation?startDate=2026-1
 |---|---|---|---|
 | `mch_id` | string | 是 | 微信商户号 |
 | `app_id` | string | 是 | 微信 AppID |
-| `entity_name` | string | 是 | 商户主体名称，须与派单方企业主体一致 |
+| `entity_name` | string | 否 | 商户主体名称。**服务端按平台绑定租户反查**，建议不传；传入时必须与反查值一致，否则 400 `ENTITY_NAME_MISMATCH` |
 | `serial_no` | string | 否 | 证书序列号 |
 | `key_ref` | string | 否 | 私钥 / APIv3 key 在**你侧密钥管理系统**中的加密引用名 |
 
-> **不要把私钥或 APIv3 key 明文传过来**：凭证请在外部密钥管理系统加密，只提交引用名 `key_ref`。商户主体名称由小蚁服务端按平台绑定租户反查核验，不接受自行声明（防冒绑）。
+> **不要把私钥或 APIv3 key 明文传过来**：凭证请在外部密钥管理系统加密，只提交引用名 `key_ref`；body 带 `encrypted_key` 直接 400 `CREDENTIAL_NOT_ACCEPTED`。商户主体名称由小蚁服务端按平台绑定租户（即 2.4 的品牌键租户）反查核验，不接受自行声明（防冒绑），申请记录与管理端审批都会再次比对。
 
 返回 `201`，`data.status = "pending"`。小蚁管理员**人工核验主体一致性**后通过/驳回；已有 pending 申请或商户号已被绑定返回 409。通过后写入商户号配置并**强制 `dry_run=1`**。
 
@@ -385,8 +444,10 @@ curl "https://api.xiaoyibanyun.com/api/v1/orders/reconciliation?startDate=2026-1
 
 - **你需返回 2xx** 表示接收成功；非 2xx 视为失败并重投。
 - 重试退避 `[1000, 2000, 4000]` 毫秒（1s / 2s / 4s），最多 3 次，之后转死信可由小蚁管理员重放。
-- 回调是 **fire-and-forget**：你侧回调失败不影响工人作业主流程，请做好幂等与补查（用 5.2 / 5.4 兜底）。
+- 回调是 **fire-and-forget**：你侧回调失败不影响工人作业主流程，请做好幂等与补查（用 5.2 / 5.4 兜底）。**业务响应（如取消订单返回 200）不代表回调已送达**，回调与业务处理异步发生，请勿在业务响应内等待回调结果。
 - 单次投递超时 10 秒，请快速应答后再异步处理业务逻辑。
+- **`callback_url` 必须是专门接收本类状态回调的端点**：按 7.2 验签、按 7.3 解析 `event_type`、按 7.4 幂等后返回 2xx。**不要复用小蚁遗留的「装卸完成上报」「发放结果上报」等入站端点**——它们验签密钥可能相同，能验过 v2 签名，但业务载荷形状不同，会返回 4xx 并让本回调一路重投到死信。这是真实接入中最常见的「签名都对了却一直收不到状态」的原因。
+- 端点需公网可达、支持 HTTPS、能接收 `X-Timestamp` / `X-Event-ID` / `X-Signature` 三个请求头，且能拿到**原始请求体字节**。
 
 ### 7.2 v2 签名（必须按原始 body 验签）
 
@@ -506,8 +567,9 @@ def verify(headers, raw_body: bytes, secrets: list[str]) -> bool:
 
 `POST /api/v1/webhook/incoming/{platform_code}/payable`
 
-- 鉴权：URL 中的 `platform_code` + **第 7.2 节同款 v2 签名**（用你的 `api_secret` 签发），Header 同为 `X-Timestamp` / `X-Event-ID` / `X-Signature`。
-- 品牌由服务端按平台绑定租户反查；body 若带 `brand_tenant_id` 且与绑定租户不符 → 400 `BRAND_MISMATCH`。
+- 鉴权：URL 中的 `platform_code` **必须填你自己的平台编码** + **第 7.2 节同款 v2 签名**（用你的 `api_secret` 签发），Header 同为 `X-Timestamp` / `X-Event-ID` / `X-Signature`。
+- **`saas` 是遗留专用路由，不属于第三方契约**：`/api/v1/webhook/incoming/saas/payable` 使用旧签名串与单值密钥，仅供小蚁与既有 SaaS 双轨链路内部使用；第三方一律用 `/incoming/{platform_code}/payable` 的 v2 口径，不要照搬旧链路的示例。
+- 品牌由服务端按平台绑定租户反查（见 2.4）；body 若带 `brand_tenant_id` 且与绑定租户不符 → 400 `BRAND_MISMATCH`。
 - 验签失败 → 401 `INVALID_SIGNATURE`；平台不存在或未激活 → 404 `PLATFORM_NOT_FOUND`。
 
 支持的事件类型：
@@ -535,8 +597,8 @@ def verify(headers, raw_body: bytes, secrets: list[str]) -> bool:
 
 ### 9.1 出资与商户号
 
-- **给谁干活，谁给钱**：出资方可以 ≠ 派单方（通过 `payer_platform_code` 指定），默认相等。
-- **谁给钱谁用自己商户号**：商户号配置按出资品牌路由，小蚁不垫资、不托管资金。
+- **给谁干活，谁给钱**：出资方可以 ≠ 派单方（通过 `payer_platform_code` 指定），默认相等；此时品牌键取出资方平台绑定的租户（见 2.4）。
+- **谁给钱谁用自己商户号**：商户号配置按 2.4 的品牌键路由，小蚁不垫资、不托管资金；该键由服务端反查，第三方不能传参指定。
 - 商户号绑定走**人工审批**，通过后默认演练；真实出金需「全局真实出金开关 + 品牌 `dry_run=0`」双条件，由小蚁管理员单独打开。
 
 ### 9.2 停派规则
@@ -570,13 +632,15 @@ def verify(headers, raw_body: bytes, secrets: list[str]) -> bool:
 | 201 | — | 创建成功 |
 | 400 | `MISSING_LOADING_FEE` / `INVALID_LOADING_FEE` / `LOADING_FEE_EXCEEDS_AMOUNT` | 装卸费字段不合法，按 3.2 单位修正 |
 | 400 | `PAYER_BRAND_UNRESOLVED` / `BRAND_MISMATCH` / `INVALID_AMOUNT` / `MISSING_OR_INVALID_PARAMS` | 出资方 / 品牌 / 金额 / 参数问题，订单可能已回滚为 `cancelled` |
+| 400 | `ENTITY_NAME_MISMATCH` / `CREDENTIAL_NOT_ACCEPTED` / `INVALID_MCH_ID` / `INVALID_APP_ID` / `INVALID_KEY_REF` | 商户号申请的主体名或资料不合法；主体名由服务端反查，密钥只交 `key_ref` |
 | 400 | `UNSUPPORTED_EVENT` | 应付通知事件类型不支持 |
 | 400 | — | 含禁止字段（`PUT /platforms/{code}`）、订单状态不允许操作、参数校验失败 |
 | 401 | — | `X-Api-Key` 缺失 / 无效 / 平台已禁用 |
 | 401 | `INVALID_SIGNATURE` | v2 验签失败（检查 rawBody、时间戳、密钥） |
 | 403 | `PLATFORM_SUSPENDED` | 欠付冻结停派，联系小蚁处理敞口与追偿 |
 | 403 | `PLATFORM_NOT_MIGRATED` / `TENANT_NOT_ACTIVE` | 平台未绑定租户或租户不可用，联系管理员 |
-| 403 | — | `{code}` 与 Key 所属平台不符、越权查询他人订单 |
+| 403 | `PLATFORM_CODE_MISMATCH` / `OWNER_TENANT_NOT_BOUND` | `{code}` 与 Key 所属平台不符，或平台未绑定品牌租户（见 2.4） |
+| 403 | — | 越权查询他人订单 |
 | 404 | `PLATFORM_NOT_FOUND` | 应付通知的平台编码不存在或未激活 |
 | 404 | — | 订单不存在 |
 | 409 | — | `third_party_order_no` 重复 / 已有 pending 商户号申请 / 商户号已被绑定 |
@@ -586,6 +650,20 @@ def verify(headers, raw_body: bytes, secrets: list[str]) -> bool:
 ---
 
 ## 11 联调与上线检查清单
+
+**接入前四项核对（来自真实接入实证，缺一项就会出现「派单成功但链路悬空」）**
+- [ ] 小蚁侧已存在与企业主体一致的**绑定租户**，且平台 Key 绑定到该租户；`GET /platforms/{code}` 的 `data.platform.owner_tenant_id` 与预期一致
+- [ ] `GET /platforms/{code}/payouts` 的 `data.brand_tenant_id` 与上项一致（品牌键自检，见 2.4）
+- [ ] 商户号绑定申请已审批通过、主体名核验通过，当前 `dry_run=1`
+- [ ] `callback_url` 是**专门接收 v2 状态回调的端点**，不是遗留的完单 / 发放结果上报端点（见 7.1）
+
+**最小鉴权自检（六例，全部只读、零业务数据）**
+- [ ] 正确 Key → `GET /platforms/{code}` 200，且 `owner_tenant_id` 为预期品牌键
+- [ ] 错误 Key → 401
+- [ ] 正确 Key + 其它平台 `{code}` → 403 `PLATFORM_CODE_MISMATCH`
+- [ ] 带伪造 `x-tenant-code` 头 → 200 且 `owner_tenant_id` 不变（该头被忽略）
+- [ ] `PUT /platforms/{code}` 带管理员专属字段 → 400
+- [ ] `GET /orders/reconciliation` 不带日期 → 400 业务参数校验（说明鉴权已通过）
 
 **凭据与环境**
 - [ ] `X-Api-Key` 与 `api_secret` 已从审批结果保存进密钥管理系统，未写入代码仓库/前端/日志
@@ -600,7 +678,8 @@ def verify(headers, raw_body: bytes, secrets: list[str]) -> bool:
 - [ ] `PUT /platforms/{code}` 只改 `name` / `callback_url` / `subscribed_events`；带禁止字段确认返回 400
 
 **回调**
-- [ ] 回调地址公网可达、10 秒内返回 2xx
+- [ ] 回调地址公网可达、10 秒内返回 2xx，且是**专属状态回调端点**（未复用遗留上报端点）
+- [ ] 已确认回调是异步送达，业务响应 200 不等于回调已收到（见 7.1）
 - [ ] 验签使用**原始 body**，签名串 `${timestamp}.${eventId}.${rawBody}`
 - [ ] 常量时间比较；新旧双密钥已配置
 - [ ] 按 `X-Event-ID` 去重，重复投递返回 2xx

@@ -1,6 +1,7 @@
 // backend/models/ThirdPartyPlatform.js
 
 const { getTenantConnection } = require('../middleware/tenant');
+const Crypto = require('../utils/platformCrypto');
 
 class ThirdPartyPlatform {
   static tableName = 'third_party_platforms';
@@ -10,6 +11,8 @@ class ThirdPartyPlatform {
     this.name = data.name;
     this.code = data.code;
     this.api_key = data.api_key;
+    this.api_key_hash = data.api_key_hash;
+    this.api_key_prefix = data.api_key_prefix;
     this.api_secret = data.api_secret;
     this.callback_url = data.callback_url;
     this.adapter_class = data.adapter_class;
@@ -29,21 +32,33 @@ class ThirdPartyPlatform {
   }
 
   /**
-   * 根据 API Key 查找平台
+   * 根据 API Key 查找平台（凭据加密灰度双读）
    *
    * T1.1：status IN (1, 2) —— 欠付冻结(2)的平台也要能查到，
    * 让 apiKeyAuth 返回明确的 403 PLATFORM_SUSPENDED 而非笼统 401。
    * status=0（禁用）仍视为无效 key。
+   *
+   * 灰度双读顺序：
+   *   ① 按 api_key_hash = SHA256(明文) 查（加密后的新行，不可逆）
+   *   ② 查不到再按 api_key 明文直查（存量未回填行，不中断现网鉴权）
+   * 任一步解密 secret 失败都会抛错（fail-closed），绝不拿密文当 HMAC 密钥。
    */
   static async findByApiKey(apiKey) {
     const pool = getTenantConnection('global');
     const connection = await pool.getConnection();
     try {
-      const [rows] = await connection.execute(
-        `SELECT * FROM ${this.tableName} WHERE api_key = ? AND status IN (1, 2)`,
-        [apiKey]
+      const where = 'status IN (1, 2)';
+      let [rows] = await connection.execute(
+        `SELECT * FROM ${this.tableName} WHERE api_key_hash = ? AND ${where}`,
+        [Crypto.hashApiKey(apiKey)]
       );
-      return rows.length > 0 ? new ThirdPartyPlatform(rows[0]) : null;
+      if (rows.length === 0) {
+        [rows] = await connection.execute(
+          `SELECT * FROM ${this.tableName} WHERE api_key = ? AND ${where}`,
+          [apiKey]
+        );
+      }
+      return rows.length > 0 ? new ThirdPartyPlatform(Crypto.decryptPlatformRow(rows[0])) : null;
     } finally {
       connection.release();
     }
@@ -60,7 +75,7 @@ class ThirdPartyPlatform {
         `SELECT * FROM ${this.tableName} WHERE id = ?`,
         [id]
       );
-      return rows.length > 0 ? new ThirdPartyPlatform(rows[0]) : null;
+      return rows.length > 0 ? new ThirdPartyPlatform(Crypto.decryptPlatformRow(rows[0])) : null;
     } finally {
       connection.release();
     }
@@ -77,7 +92,7 @@ class ThirdPartyPlatform {
         `SELECT * FROM ${this.tableName} WHERE code = ?`,
         [code]
       );
-      return rows.length > 0 ? new ThirdPartyPlatform(rows[0]) : null;
+      return rows.length > 0 ? new ThirdPartyPlatform(Crypto.decryptPlatformRow(rows[0])) : null;
     } finally {
       connection.release();
     }
@@ -93,7 +108,7 @@ class ThirdPartyPlatform {
       const [rows] = await connection.execute(
         `SELECT * FROM ${this.tableName} WHERE status = 1 ORDER BY created_at DESC`
       );
-      return rows.map(row => new ThirdPartyPlatform(row));
+      return rows.map(row => new ThirdPartyPlatform(Crypto.decryptPlatformRow(row)));
     } finally {
       connection.release();
     }
@@ -106,15 +121,22 @@ class ThirdPartyPlatform {
     const pool = getTenantConnection('global');
     const connection = await pool.getConnection();
     try {
+      // 走同一套灰度口径：有密钥则密文 + hash + 前缀，无密钥仍写明文（可读双兼容）
+      const cred = Crypto.prepareCredentialFields({
+        apiKey: platformData.api_key,
+        apiSecret: platformData.api_secret,
+      });
       const [result] = await connection.execute(
         `INSERT INTO ${this.tableName}
-        (name, code, api_key, api_secret, callback_url, status)
-        VALUES (?, ?, ?, ?, ?, ?)`,
+        (name, code, api_key, api_key_hash, api_key_prefix, api_secret, callback_url, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           platformData.name,
           platformData.code,
-          platformData.api_key,
-          platformData.api_secret,
+          cred.api_key,
+          cred.api_key_hash,
+          cred.api_key_prefix,
+          cred.api_secret,
           platformData.callback_url || null,
           platformData.status !== undefined ? platformData.status : 1
         ]

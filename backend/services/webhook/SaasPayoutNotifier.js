@@ -24,6 +24,7 @@
 const crypto = require('crypto');
 const axios = require('axios');
 const { getTenantConnection } = require('../../middleware/tenant');
+const Crypto = require('../../utils/platformCrypto');
 
 const DEFAULT_TARGET =
   'https://api.ifyes.top/api/webhook/incoming/xiaoyi/payout-paid';
@@ -57,7 +58,9 @@ async function resolvePaidTarget(pointKeys) {
     if (!platforms.length || !platforms[0].api_secret) {
       return { ok: false, code: 'PLATFORM_UNAVAILABLE' };
     }
-    const p = platforms[0];
+    // 凭据加密灰度：本服务直查 SQL（不经模型），必须显式把 enc:v2 密文解回明文，
+    // 否则会拿密文去签 HMAC，SaaS 侧验签必 401、已付事实回写断链。
+    const p = Crypto.decryptPlatformRow(platforms[0]);
     const legacy = p.code === LEGACY_CODE;
     const url = legacy ? targetUrl() : (p.callback_url || null);
     if (!url) return { ok: false, code: 'NO_CALLBACK_URL' };

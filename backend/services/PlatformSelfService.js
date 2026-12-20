@@ -21,7 +21,7 @@ const PayoutLedgerService = require('./PayoutLedgerService');
 
 const FORBIDDEN_UPDATE_FIELDS = [
   'status', 'credit_limit_cents', 'overdue_days', 'rescue_after_days',
-  'api_key', 'api_secret', 'api_secret_next', 'owner_tenant_id',
+  'api_key', 'api_key_hash', 'api_key_prefix', 'api_secret', 'api_secret_next', 'owner_tenant_id',
   'dry_run', 'real_enabled', 'funding_mch_ref', 'code', 'id',
 ];
 const ALLOWED_UPDATE_FIELDS = ['name', 'callback_url', 'subscribed_events'];

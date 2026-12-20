@@ -14,6 +14,7 @@
 'use strict';
 
 const { generatePair } = require('../utils/platformCredentials');
+const { prepareCredentialFields } = require('../utils/platformCrypto');
 
 const DEFAULT_EVENTS = [
   'order.assigned', 'order.in_progress', 'order.completed', 'order.cancelled',
@@ -78,9 +79,12 @@ async function activatePlatform(connection, tenantId) {
     return { ok: true, platform: { id: Number(platform.id), code: platform.code }, credentials: null };
   }
   const pair = generatePair();
+  // 凭据落库口径统一到 platformCrypto：有密钥则密文 + hash + 前缀，无密钥保持明文（灰度可回滚）
+  const cred = prepareCredentialFields(pair);
   await connection.execute(
-    `UPDATE third_party_platforms SET status = 1, api_key = ?, api_secret = ? WHERE id = ?`,
-    [pair.apiKey, pair.apiSecret, platform.id]
+    `UPDATE third_party_platforms
+     SET status = 1, api_key = ?, api_key_hash = ?, api_key_prefix = ?, api_secret = ? WHERE id = ?`,
+    [cred.api_key, cred.api_key_hash, cred.api_key_prefix, cred.api_secret, platform.id]
   );
   return {
     ok: true,

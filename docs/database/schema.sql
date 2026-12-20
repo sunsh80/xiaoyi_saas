@@ -305,8 +305,11 @@ CREATE TABLE third_party_platforms (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
     name VARCHAR(100) NOT NULL COMMENT '平台名称',
     code VARCHAR(50) UNIQUE NOT NULL COMMENT '平台编码',
-    api_key VARCHAR(100) UNIQUE NOT NULL COMMENT 'API Key',
-    api_secret VARCHAR(255) NOT NULL COMMENT 'API Secret (用于签名验证)',
+    -- 凭据加密灰度（015）：api_key 存 enc:v2: 密文或历史明文，鉴权改走 api_key_hash
+    api_key VARCHAR(255) UNIQUE NOT NULL COMMENT 'API Key；enc:v2 密文或历史明文；鉴权改走 api_key_hash',
+    api_key_hash VARCHAR(64) DEFAULT NULL COMMENT 'SHA-256(明文 API Key)，鉴权查找用；不可逆',
+    api_key_prefix VARCHAR(24) DEFAULT NULL COMMENT '明文 API Key 前 20 位，仅用于展示',
+    api_secret VARCHAR(255) NOT NULL COMMENT 'API Secret (用于签名验证)；enc:v2 密文或历史明文，运行时解密',
     callback_url VARCHAR(500) COMMENT '默认回调地址',
     adapter_class VARCHAR(100) DEFAULT NULL COMMENT '适配器类名，如 SaasWebhookAdapter',
     -- 第三方派单扩展（T1.3）。owner_tenant_id 是身份权威源：API Key 唯一决定租户，
@@ -323,6 +326,7 @@ CREATE TABLE third_party_platforms (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_code (code),
     INDEX idx_api_key (api_key),
+    UNIQUE INDEX uk_api_key_hash (api_key_hash),
     INDEX idx_status (status),
     INDEX idx_owner_tenant (owner_tenant_id)
 );

@@ -5,6 +5,7 @@ const AdminReferralController = require('../controllers/AdminReferralController'
 const AdminReportController = require('../controllers/AdminReportController');
 const AdminTenantController = require('../controllers/AdminTenantController');
 const AdminPayoutRiskController = require('../controllers/AdminPayoutRiskController');
+const AdminMchBindingController = require('../controllers/AdminMchBindingController');
 
 // 租户管理路由
 router.get('/admin/tenants', AdminTenantController.getTenantList);
@@ -24,6 +25,11 @@ router.put('/admin/payout/risks/:platform_code/unsuspend', AdminPayoutRiskContro
 router.post('/admin/payout/risks/rescue', AdminPayoutRiskController.approveRescue);
 router.put('/admin/payout/risks/rescue/:claim_id/paid', AdminPayoutRiskController.confirmRescuePaid);
 router.put('/admin/payout/risks/claims/:claim_id/recovered', AdminPayoutRiskController.confirmClaimRecovered);
+
+// T6.3 商户号绑定审批（管理端单一入口 /admin/ 的 hash 路由 #third-party 内）
+router.get('/admin/mch-bindings', AdminMchBindingController.list);
+router.put('/admin/mch-bindings/:id/approve', AdminMchBindingController.approve);
+router.put('/admin/mch-bindings/:id/reject', AdminMchBindingController.reject);
 
 // 报表统计路由
 router.get('/admin/reports/statistics', AdminReportController.getStatistics);

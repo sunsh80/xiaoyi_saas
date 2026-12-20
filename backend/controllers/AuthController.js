@@ -2,6 +2,7 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const Tenant = require('../models/Tenant');
+const PlatformOnboardingService = require('../services/PlatformOnboardingService');
 
 class AuthController {
   /**
@@ -32,7 +33,13 @@ class AuthController {
         address,
         admin_username,
         admin_password,
-        admin_real_name
+        admin_real_name,
+        // T6.1 入驻页扩展：勾选"我是派单方"时多写一张待审批平台
+        is_dispatch_platform,
+        platform_name,
+        platform_code,
+        callback_url,
+        subscribed_events
       } = req.body;
 
       // 验证必填字段
@@ -74,6 +81,27 @@ class AuthController {
         });
       }
 
+      // T6.1：派单方入驻参数先校验（tenantCode 已生成，默认平台编码据此派生）
+      const wantsPlatform = is_dispatch_platform === true || is_dispatch_platform === 1;
+      let platformParams = null;
+      if (wantsPlatform) {
+        const normalized = PlatformOnboardingService.normalizePlatformParams(
+          { platform_name, platform_code, callback_url, subscribed_events }, tenantCode);
+        if (!normalized.ok) {
+          const messages = {
+            MISSING_PLATFORM_NAME: '请填写平台名称',
+            INVALID_PLATFORM_CODE: '平台编码需为 2-50 位小写字母/数字/下划线',
+            INVALID_CALLBACK_URL: '请填写合法的回调地址（http/https）',
+            INVALID_SUBSCRIBED_EVENTS: '订阅事件需为字符串数组',
+          };
+          return res.status(400).json({
+            success: false, code: normalized.code,
+            message: messages[normalized.code] || '派单方信息不合法'
+          });
+        }
+        platformParams = normalized.params;
+      }
+
       // 使用全局连接创建租户
       const pool = require('../middleware/tenant').getTenantConnection('global');
       const connection = await pool.getConnection();
@@ -103,6 +131,21 @@ class AuthController {
           [tenantId, admin_username, adminPasswordHash, contact_phone, admin_real_name || contact_person]
         );
 
+        // T6.1：同一事务内落待审批平台（status=0），三表同时成功或同时回滚
+        let pendingPlatform = null;
+        if (platformParams) {
+          pendingPlatform = await PlatformOnboardingService.createPendingPlatform(
+            connection, platformParams, tenantId, tenantCode);
+          if (!pendingPlatform.ok) {
+            await connection.rollback();
+            return res.status(pendingPlatform.status || 400).json({
+              success: false, code: pendingPlatform.code,
+              message: pendingPlatform.code === 'PLATFORM_CODE_TAKEN'
+                ? '平台编码已被占用，请更换' : '平台创建失败'
+            });
+          }
+        }
+
         await connection.commit();
 
         // 注意：不生成 token，因为账户待审批
@@ -120,7 +163,10 @@ class AuthController {
               id: userResult.insertId,
               username: admin_username,
               real_name: admin_real_name || contact_person
-            }
+            },
+            ...(pendingPlatform ? {
+              platform: { id: pendingPlatform.id, code: pendingPlatform.code, status: 'pending' }
+            } : {})
           }
         });
       } catch (error) {

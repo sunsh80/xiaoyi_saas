@@ -35,6 +35,10 @@ tags:
     description: 管理端财务
   - name: AdminPayoutRisk
     description: 欠付风控与工人救济（T5）
+  - name: PlatformSelfService
+    description: 派单方平台自助维护与商户号申请（T6）
+  - name: AdminMchBinding
+    description: 商户号绑定审批（T6）
   - name: Referral
     description: 用户端推荐
   - name: AdminReferral
@@ -217,6 +221,22 @@ paths:
   /v1/payments/wechat/create:
     $ref: './paths/third-party.yaml#/paths/~1v1~1payments~1wechat~1create'
 
+  # ---- PlatformSelfService (3, T6 派单方自助) ----
+  /v1/platforms/{code}:
+    $ref: './paths/platforms.yaml#/paths/~1v1~1platforms~1{code}'
+  /v1/platforms/{code}/mch-apply:
+    $ref: './paths/platforms.yaml#/paths/~1v1~1platforms~1{code}~1mch-apply'
+  /v1/platforms/{code}/payouts:
+    $ref: './paths/platforms.yaml#/paths/~1v1~1platforms~1{code}~1payouts'
+
+  # ---- AdminMchBinding (3, T6 商户号审批) ----
+  /admin/mch-bindings:
+    $ref: './paths/mch-bindings.yaml#/paths/~1admin~1mch-bindings'
+  /admin/mch-bindings/{id}/approve:
+    $ref: './paths/mch-bindings.yaml#/paths/~1admin~1mch-bindings~1{id}~1approve'
+  /admin/mch-bindings/{id}/reject:
+    $ref: './paths/mch-bindings.yaml#/paths/~1admin~1mch-bindings~1{id}~1reject'
+
   # ---- Webhook (1) ----
   /v1/webhook/incoming/{platform_code}:
     $ref: './paths/webhook.yaml#/paths/~1v1~1webhook~1incoming~1{platform_code}'
@@ -371,6 +391,18 @@ components:
       $ref: './components/schemas/platform.yaml#/MchBindingApplyRequest'
     RescueClaim:
       $ref: './components/schemas/platform.yaml#/RescueClaim'
+    PlatformSelfResponse:
+      $ref: './components/schemas/platform.yaml#/PlatformSelfResponse'
+    PlatformSelfUpdateRequest:
+      $ref: './components/schemas/platform.yaml#/PlatformSelfUpdateRequest'
+    MchBindingApplyResponse:
+      $ref: './components/schemas/platform.yaml#/MchBindingApplyResponse'
+    MchBindingListResponse:
+      $ref: './components/schemas/platform.yaml#/MchBindingListResponse'
+    MchBindingApproveResponse:
+      $ref: './components/schemas/platform.yaml#/MchBindingApproveResponse'
+    PlatformPayoutsResponse:
+      $ref: './components/schemas/platform.yaml#/PlatformPayoutsResponse'
 
     # ---- PayoutRisk（T5 风控救济）----
     PayoutRiskPlatform:

@@ -10,6 +10,7 @@ const MchTransferController = require('../controllers/MchTransferController');
 const MchTransferAuthorizationController = require('../controllers/MchTransferAuthorizationController');
 const WebhookIncomingController = require('../controllers/WebhookIncomingController');
 const PlatformPayableController = require('../controllers/PlatformPayableController');
+const PlatformSelfController = require('../controllers/PlatformSelfController');
 
 // 租户中间件（T1.1：API Key 唯一决定租户）
 //
@@ -30,6 +31,8 @@ function isApiKeyRoute(path) {
   if (API_KEY_ROUTES.has(path)) return true;
   // /orders/:order_no 与 /orders/:order_no/cancel
   if (/^\/orders\/[^/]+(\/cancel)?$/.test(path)) return true;
+  // T6 派单方自助：身份仍由 API Key 决定，路径 code 只是展示键
+  if (/^\/platforms\/[^/]+(\/mch-apply|\/payouts)?$/.test(path)) return true;
   return false;
 }
 
@@ -64,6 +67,14 @@ router.post('/orders', apiKeyAuth, ThirdPartyOrderController.create);
 router.get('/orders/reconciliation', apiKeyAuth, ThirdPartyOrderController.reconciliation);
 router.get('/orders/:order_no', apiKeyAuth, ThirdPartyOrderController.getByOrderNo);
 router.post('/orders/:order_no/cancel', apiKeyAuth, ThirdPartyOrderController.cancelOrder);
+
+// ======================
+// T6 派单方自助（apiKeyAuth；code 必须等于 API Key 所属平台）
+// ======================
+router.get('/platforms/:code', apiKeyAuth, PlatformSelfController.getPlatform);
+router.put('/platforms/:code', apiKeyAuth, PlatformSelfController.updatePlatform);
+router.post('/platforms/:code/mch-apply', apiKeyAuth, PlatformSelfController.applyMchBinding);
+router.get('/platforms/:code/payouts', apiKeyAuth, PlatformSelfController.getPayouts);
 
 // ======================
 // 微信支付

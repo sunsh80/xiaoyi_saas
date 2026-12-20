@@ -8,6 +8,9 @@ CREATE TABLE tenants (
     contact_person VARCHAR(100) COMMENT '联系人',
     contact_phone VARCHAR(20) COMMENT '联系电话',
     email VARCHAR(255) COMMENT '邮箱',
+    -- 入驻/租户后台实际使用的联系邮箱字段（AuthController/Tenant.js/AdminTenantController 均引用）。
+    -- 现网靠历史迁移补列，基线曾漏写导致全新环境 tenantRegister 报 ER_BAD_FIELD_ERROR（T6.6 实测）。
+    contact_email VARCHAR(255) COMMENT '联系邮箱（入驻与租户设置使用）',
     address TEXT COMMENT '地址',
     logo_url VARCHAR(500) COMMENT 'LOGO地址',
     status TINYINT DEFAULT 1 COMMENT '状态: 0-禁用, 1-启用',
@@ -69,6 +72,9 @@ CREATE TABLE orders (
     third_party_order_no VARCHAR(100) COMMENT '第三方平台订单号',
     is_loading TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否需要装卸服务（命名权威源=wuliu-saas loading词根）',
     stop_point_id BIGINT COMMENT '站点级装卸停靠点 ID（对应 SaaS StopPoint.id）；一票多单时每点一单，订单级装卸可 NULL',
+    -- 补齐 T2.5 发现的基线漂移：现网靠迁移 009/011 加列，只导 schema.sql 的新环境会 ER_BAD_FIELD_ERROR。
+    point_kind VARCHAR(16) COMMENT '逐点装卸点类型 pickup/delivery（SaaS point_key 同源）',
+    plate_number VARCHAR(32) COMMENT '进场车辆车牌（SaaS 邻近派发透传）',
     callback_url VARCHAR(500) COMMENT '状态回调地址',
     -- 第三方派单扩展（T1.3）。source_platform_code=谁派的；payer_platform_code=谁出钱（可不同）。
     -- loading_fee_cents 是派单即锁的金额来源（整数分），给不出装卸费的第三方不允许派装卸单。

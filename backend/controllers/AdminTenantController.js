@@ -1,4 +1,5 @@
 const { getTenantConnection } = require('../middleware/tenant');
+const PlatformOnboardingService = require('../services/PlatformOnboardingService');
 
 /**
  * 总后台租户管理 Controller
@@ -253,15 +254,22 @@ class AdminTenantController {
           [id]
         );
 
+        // T6.2：同一事务内激活派单方平台并生成 API 凭据（仅本次响应一次性展示）
+        const activation = await PlatformOnboardingService.activatePlatform(connection, id);
+
         await connection.commit();
 
         res.json({
           success: true,
-          message: '审批通过成功',
+          message: activation.credentials
+            ? '审批通过成功，派单方 API 凭据仅本次展示，请立即保存'
+            : '审批通过成功',
           data: {
             id,
             tenant_code: tenant_code || tenant.tenant_code,
-            status: 1
+            status: 1,
+            ...(activation.platform ? { platform: activation.platform } : {}),
+            ...(activation.credentials ? { platform_credentials: activation.credentials } : {})
           }
         });
       } catch (error) {

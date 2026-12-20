@@ -1,0 +1,107 @@
+# ============================================================
+# 商户号绑定审批路径 - AdminMchBinding（T6.3，3 端点）
+# 管理端单一入口 /admin/、hash 路由；审批是人工动作，系统不自动放行。
+# ============================================================
+
+paths:
+  /admin/mch-bindings:
+    get:
+      summary: 商户号绑定申请列表（管理后台）
+      description: 管理端 JWT 鉴权；列表不回显任何密钥/私钥引用明文。
+      tags:
+        - AdminMchBinding
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: status
+          schema:
+            type: string
+            enum: [pending, approved, rejected]
+          description: 按审批状态筛选
+      responses:
+        '200':
+          description: 获取成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/platform.yaml#/MchBindingListResponse'
+        '401':
+          description: 未授权
+
+  /admin/mch-bindings/{id}/approve:
+    put:
+      summary: 审批通过商户号绑定（人工核验主体一致性）
+      description: |
+        写入 wechat_mch_transfer_config：brand_tenant_id = 平台 owner_tenant_id、
+        payout_channel='xiaoyi'、**dry_run=1 强制**（新接入演练，真实出金由管理员单独打开）。
+        主体一致性核验是人工动作：管理员比对 mch_bindings.entity_name 与派单方企业主体。
+        不接受任何自动放行；未审批商户号不发真钱。
+      tags:
+        - AdminMchBinding
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 审批通过
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  message: { type: string }
+                  data: { type: object, nullable: true }
+        '401':
+          description: 未授权
+        '404':
+          description: 申请不存在
+        '409':
+          description: 状态不是 pending / 主体不一致
+
+  /admin/mch-bindings/{id}/reject:
+    put:
+      summary: 驳回商户号绑定申请
+      tags:
+        - AdminMchBinding
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  description: 驳回原因
+      responses:
+        '200':
+          description: 已驳回
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success: { type: boolean, example: true }
+                  message: { type: string }
+                  data: { type: object, nullable: true }
+        '401':
+          description: 未授权
+        '404':
+          description: 申请不存在
+        '409':
+          description: 状态不是 pending

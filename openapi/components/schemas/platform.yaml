@@ -206,3 +206,100 @@ RescueClaim:
     updated_at:
       type: string
       format: date-time
+
+# ---- T6 派单方自助 / 商户号审批 ----
+PlatformSelfResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: object
+      properties:
+        platform:
+          type: object
+          description: 平台配置（不含 api_key/api_secret/api_secret_next）
+          properties:
+            id: { type: integer }
+            code: { type: string }
+            name: { type: string }
+            owner_tenant_id: { type: integer }
+            callback_url: { type: string, nullable: true }
+            subscribed_events:
+              type: array
+              items: { type: string }
+            credit_limit_cents: { type: integer }
+            overdue_days: { type: integer }
+            rescue_after_days: { type: integer }
+            status: { type: integer, enum: [0, 1, 2] }
+
+PlatformSelfUpdateRequest:
+  type: object
+  description: 仅 name / callback_url / subscribed_events 可改；其余字段一律 400
+  properties:
+    name: { type: string }
+    callback_url: { type: string, nullable: true }
+    subscribed_events:
+      type: array
+      items: { type: string }
+
+MchBindingApplyResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    message: { type: string }
+    data:
+      type: object
+      properties:
+        id: { type: integer }
+        platform_code: { type: string }
+        status: { type: string, enum: [pending, approved, rejected] }
+        entity_name: { type: string }
+        key_ref: { type: string, nullable: true }
+
+MchBindingListResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: array
+      items:
+        $ref: '#/MchBinding'
+
+MchBindingApproveResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    message: { type: string }
+    data:
+      type: object
+      properties:
+        id: { type: integer }
+        platform_code: { type: string }
+        brand_tenant_id: { type: integer }
+        dry_run: { type: integer, enum: [1], description: 审批通过强制演练模式 }
+
+PlatformPayoutsResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: object
+      properties:
+        brand_tenant_id: { type: integer }
+        obligations:
+          type: array
+          items:
+            type: object
+            properties:
+              status: { type: string }
+              n: { type: integer }
+              total: { type: integer }
+        orders:
+          type: array
+          items:
+            type: object
+            properties:
+              state: { type: string }
+              dry_run: { type: integer }
+              n: { type: integer }
+              total: { type: integer }

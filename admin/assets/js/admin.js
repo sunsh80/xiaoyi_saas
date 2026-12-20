@@ -155,6 +155,87 @@ function loadThirdPartyData() {
   // 加载第三方接入数据
   console.log('加载第三方接入数据...');
   loadPlatformsList();
+  loadMchBindings();
+  const btn = document.getElementById('refreshMchBindingsBtn');
+  if (btn && !btn.dataset.bound) {
+    btn.dataset.bound = '1';
+    btn.addEventListener('click', loadMchBindings);
+  }
+}
+
+// T6.3 商户号绑定审批列表（人工动作，前端只做二次确认，不自动放行）
+async function loadMchBindings() {
+  try {
+    const response = await apiRequest('mch-bindings', 'GET');
+    if (response && response.success) renderMchBindingsTable(response.data || []);
+  } catch (error) {
+    console.error('加载商户号绑定申请失败:', error);
+  }
+}
+
+function escapeHtml(value) {
+  return String(value === null || value === undefined ? '' : value)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+function renderMchBindingsTable(items) {
+  const tbody = document.getElementById('mchBindingsTableBody');
+  if (!tbody) return;
+  if (!items || items.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="9" class="text-center text-muted">暂无数据</td></tr>';
+    return;
+  }
+  const badge = { pending: 'bg-warning', approved: 'bg-success', rejected: 'bg-secondary' };
+  const label = { pending: '待审批', approved: '已通过', rejected: '已驳回' };
+  tbody.innerHTML = items.map(b => {
+    const id = Number(b.id);
+    const actions = b.status === 'pending'
+      ? `<button class="btn btn-sm btn-success me-1" onclick="approveMchBinding(${id})">通过</button>
+         <button class="btn btn-sm btn-outline-danger" onclick="rejectMchBinding(${id})">驳回</button>`
+      : '<span class="text-muted small">已处理</span>';
+    return `<tr>
+      <td>${id}</td>
+      <td>${escapeHtml(b.platform_code)}</td>
+      <td>${escapeHtml(b.mch_id)}</td>
+      <td>${escapeHtml(b.app_id)}</td>
+      <td>${escapeHtml(b.entity_name)}</td>
+      <td><code>${escapeHtml(b.key_ref || '-')}</code></td>
+      <td><span class="badge ${badge[b.status] || 'bg-secondary'}">${label[b.status] || escapeHtml(b.status)}</span></td>
+      <td>${escapeHtml(b.created_at)}</td>
+      <td>${actions}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function approveMchBinding(id) {
+  const confirmed = window.confirm(
+    '审批通过前请人工核验：商户号主体是否与该派单方企业主体一致？\n通过后强制 dry_run=1（演练），真实出金需单独打开。'
+  );
+  if (!confirmed) return;
+  try {
+    const response = await apiRequest(`mch-bindings/${id}/approve`, 'PUT');
+    if (response && response.success) {
+      showSuccess && showSuccess('审批通过（dry_run=1）');
+      loadMchBindings();
+    }
+  } catch (error) {
+    console.error('商户号审批失败:', error);
+  }
+}
+
+async function rejectMchBinding(id) {
+  const reason = window.prompt('请输入驳回原因（可留空）');
+  if (reason === null) return;
+  try {
+    const response = await apiRequest(`mch-bindings/${id}/reject`, 'PUT', { reason });
+    if (response && response.success) {
+      showSuccess && showSuccess('已驳回');
+      loadMchBindings();
+    }
+  } catch (error) {
+    console.error('商户号驳回失败:', error);
+  }
 }
 
 async function loadPlatformsList() {

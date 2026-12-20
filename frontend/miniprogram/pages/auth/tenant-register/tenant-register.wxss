@@ -96,3 +96,22 @@
   color: #999999;
   margin-top: 24rpx;
 }
+
+/* T6.1 派单方入驻扩展 */
+.switch-row {
+  display: flex;
+  align-items: center;
+  font-size: 28rpx;
+  color: #333;
+  padding: 12rpx 0;
+}
+.dispatch-extra {
+  margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx dashed #e5e5e5;
+}
+.dispatch-extra .tip {
+  font-size: 24rpx;
+  color: #999;
+  line-height: 1.6;
+}

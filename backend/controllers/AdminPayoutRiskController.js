@@ -9,21 +9,7 @@
 'use strict';
 
 const PayoutRiskService = require('../services/PayoutRiskService');
-
-const PRIVILEGED_ROLES = new Set(['tenant_admin', 'admin', 'super_admin', 'platform_admin']);
-
-function requireAdmin(req, res) {
-  const user = req.user;
-  if (!user || !(Number(user.userId) > 0)) {
-    res.status(401).json({ success: false, message: '未登录或会话无效' });
-    return null;
-  }
-  if (!PRIVILEGED_ROLES.has(String(user.role || ''))) {
-    res.status(403).json({ success: false, code: 'ADMIN_ROLE_REQUIRED', message: '权限不足' });
-    return null;
-  }
-  return user;
-}
+const { requireAdmin } = require('../utils/adminRole');
 
 function fail(res, result) {
   return res.status(result.status || 500).json({

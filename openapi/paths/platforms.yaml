@@ -1,0 +1,128 @@
+# ============================================================
+# 派单方平台自助路径 - PlatformSelfService（T6.3/T6.4，4 端点）
+# 鉴权：apiKeyAuth。身份由 API Key 绑定的 owner_tenant_id 唯一决定，
+#       路径中的 code 必须等于 Key 所属平台，防止 A 平台改 B 平台配置。
+# ============================================================
+
+paths:
+  /v1/platforms/{code}:
+    get:
+      summary: 查看本平台配置（自助维护）
+      description: 只读返回平台配置，绝不回显 api_secret / api_secret_next / api_key。
+      tags:
+        - PlatformSelfService
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 获取成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/platform.yaml#/PlatformSelfResponse'
+        '403':
+          description: 平台编码与 API Key 所属平台不符 / 平台冻结
+    put:
+      summary: 更新本平台配置（自助维护）
+      description: |
+        仅允许 name / callback_url / subscribed_events 三项。
+        status / credit_limit_cents / overdue_days / rescue_after_days /
+        api_key / api_secret / dry_run 一律不接受（管理员专属），带这些字段直接 400。
+      tags:
+        - PlatformSelfService
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/platform.yaml#/PlatformSelfUpdateRequest'
+      responses:
+        '200':
+          description: 更新成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/platform.yaml#/PlatformSelfResponse'
+        '400':
+          description: 含禁止字段或参数不合法
+        '403':
+          description: 平台编码与 API Key 所属平台不符
+
+  /v1/platforms/{code}/mch-apply:
+    post:
+      summary: 提交商户号绑定申请（走审批）
+      description: |
+        凭证只存加密引用名（key_ref），不存明文；entity_name 由服务端按平台
+        绑定租户的 name 反查，不接受 body 声明（防冒绑）。
+        通过后 status=pending，管理员人工核验商户主体一致性后才写
+        wechat_mch_transfer_config，且强制 dry_run=1。
+      tags:
+        - PlatformSelfService
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/platform.yaml#/MchBindingApplyRequest'
+      responses:
+        '201':
+          description: 申请已提交，等待管理员审批
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/platform.yaml#/MchBindingApplyResponse'
+        '400':
+          description: 参数不合法
+        '403':
+          description: 平台编码与 API Key 所属平台不符
+        '409':
+          description: 已有 pending 申请或商户号已被绑定
+
+  /v1/platforms/{code}/payouts:
+    get:
+      summary: 查询本平台出资的发放汇总（对账）
+      description: |
+        复用 PayoutLedgerService.summarize(brand)：按品牌返回 obligation 各状态
+        计数/金额与 payout_orders 各 state 计数/金额。只查自己绑定的品牌，
+        不能传品牌参数跨租户查别人。
+      tags:
+        - PlatformSelfService
+      security:
+        - apiKeyAuth: []
+      parameters:
+        - in: path
+          name: code
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 获取成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/platform.yaml#/PlatformPayoutsResponse'
+        '403':
+          description: 平台编码与 API Key 所属平台不符

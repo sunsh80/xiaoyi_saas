@@ -60,6 +60,32 @@
         <input class="input" type="password" placeholder="请再次输入密码" value="{{confirm_password}}" bind:input="onInput" data-field="confirm_password"/>
       </view>
     </view>
+
+    <!-- T6.1 派单方入驻扩展 -->
+    <view class="form-section">
+      <view class="section-title">接入身份</view>
+      <checkbox-group bindchange="onSwitchDispatch">
+        <label class="switch-row">
+          <checkbox value="dispatch" checked="{{is_dispatch_platform}}"/>我是派单方（需要通过 API 派单任务）
+        </label>
+      </checkbox-group>
+
+      <view wx:if="{{is_dispatch_platform}}" class="dispatch-extra">
+        <view class="input-group">
+          <text class="label">平台名称 <text class="required">*</text></text>
+          <input class="input" placeholder="如：伙伴A物流" value="{{platform_name}}" bind:input="onInput" data-field="platform_name"/>
+        </view>
+        <view class="input-group">
+          <text class="label">平台编码</text>
+          <input class="input" placeholder="小写字母/数字/下划线，留空自动生成" value="{{platform_code}}" bind:input="onInput" data-field="platform_code"/>
+        </view>
+        <view class="input-group">
+          <text class="label">回调地址 <text class="required">*</text></text>
+          <input class="input" placeholder="https://your-domain.com/callback" value="{{callback_url}}" bind:input="onInput" data-field="callback_url"/>
+        </view>
+        <view class="tip">审批通过后由总后台生成 API 凭据，商户号绑定需另行审批</view>
+      </view>
+    </view>
   </view>
 
   <view class="footer">

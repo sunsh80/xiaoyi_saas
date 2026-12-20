@@ -25,6 +25,7 @@ const crypto = require('crypto');
 const axios = require('axios');
 const { getTenantConnection } = require('../../middleware/tenant');
 const Crypto = require('../../utils/platformCrypto');
+const Sign = require('../../utils/webhookSign');
 
 const DEFAULT_TARGET =
   'https://api.ifyes.top/api/webhook/incoming/xiaoyi/payout-paid';
@@ -61,8 +62,11 @@ async function resolvePaidTarget(pointKeys) {
     // 凭据加密灰度：本服务直查 SQL（不经模型），必须显式把 enc:v2 密文解回明文，
     // 否则会拿密文去签 HMAC，SaaS 侧验签必 401、已付事实回写断链。
     const p = Crypto.decryptPlatformRow(platforms[0]);
-    const legacy = p.code === LEGACY_CODE;
-    const url = legacy ? targetUrl() : (p.callback_url || null);
+    // 发布顺序红线：接收端上双验签后由 XIAOYI_WEBHOOK_SIGN_V2=1 把 SaaS 也切 v2；
+    // 默认保持 legacy 双轨，绝不抢跑。URL 仍按平台归属，不随签名开关漂移。
+    const isSaas = p.code === LEGACY_CODE;
+    const legacy = isSaas && !Sign.useV2();
+    const url = isSaas ? targetUrl() : (p.callback_url || null);
     if (!url) return { ok: false, code: 'NO_CALLBACK_URL' };
     return {
       ok: true, url, legacy,
@@ -166,8 +170,7 @@ async function notifyPaid(params = {}, httpClient = axios) {
   const rawBody = JSON.stringify(payload);
   const timestamp = String(Math.floor(Date.now() / 1000));
   const eventId = eventIdFor(outBillNo);
-  // 双轨签名：SaaS 旧串；第三方 v2（eventId 进签名）
-  const Sign = require('../../utils/webhookSign');
+  // 双轨签名：默认 SaaS 旧串；XIAOYI_WEBHOOK_SIGN_V2=1 后 SaaS 也切 v2（eventId 进签名）
   const signature = target.legacy
     ? buildSignature(target.secrets[0], timestamp, rawBody)
     : Sign.sign(target.secrets[0], timestamp, eventId, rawBody);

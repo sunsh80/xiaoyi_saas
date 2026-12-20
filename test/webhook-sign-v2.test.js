@@ -81,3 +81,9 @@ test('T3.1: 签名格式与旧串不同（eventId 进签名）', () => {
   const old = 'sha256=' + crypto.createHmac('sha256', SECRET).update(`${ts}.${body}`).digest('hex');
   assert.notEqual(v2, old, 'v2 必须含 eventId，不能与旧串相同');
 });
+
+test('发送端切换开关：useV2 默认关，置 1 才切 v2（不抢跑）', () => {
+  assert.equal(Sign.useV2({}), false);
+  assert.equal(Sign.useV2({ XIAOYI_WEBHOOK_SIGN_V2: '0' }), false);
+  assert.equal(Sign.useV2({ XIAOYI_WEBHOOK_SIGN_V2: '1' }), true);
+});

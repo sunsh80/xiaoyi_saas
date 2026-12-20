@@ -82,4 +82,13 @@ function headersFrom(req) {
   };
 }
 
-module.exports = { sign, verify, headersFrom, TOLERANCE_SECONDS, MAX_BODY_BYTES };
+/**
+ * 发送端 v2 切换开关（发布顺序红线第 ② 步）。
+ * 接收端已上双验签后才置 XIAOYI_WEBHOOK_SIGN_V2=1，让 SaaS 旧链路也用
+ * `${timestamp}.${eventId}.${rawBody}` 签发；默认 0 保持 legacy 双轨，绝不抢跑。
+ */
+function useV2(env = process.env) {
+  return String(env.XIAOYI_WEBHOOK_SIGN_V2 || '') === '1';
+}
+
+module.exports = { sign, verify, headersFrom, useV2, TOLERANCE_SECONDS, MAX_BODY_BYTES };

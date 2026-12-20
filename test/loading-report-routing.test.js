@@ -76,3 +76,20 @@ test('T3.4: 未设置 source_platform_code → 默认 SaaS 双轨', async () => 
   assert.equal(r.ok, true);
   assert.ok(posts[0].url.includes('api.ifyes.top'));
 });
+
+test('发布顺序红线②：XIAOYI_WEBHOOK_SIGN_V2=1 后 SaaS 也用 v2 签名（URL 不变）', async () => {
+  const saved = process.env.XIAOYI_WEBHOOK_SIGN_V2;
+  process.env.XIAOYI_WEBHOOK_SIGN_V2 = '1';
+  try {
+    posts.length = 0;
+    const r = await Svc.reportCompleted({ ...order, source_platform_code: 'saas' }, [], mockHttp);
+    assert.equal(r.ok, true);
+    assert.ok(posts[0].url.includes('api.ifyes.top'), '开关不得改变 SaaS 旧 URL');
+    const h = posts[0].cfg.headers;
+    const expected = Sign.sign('saas_sec', h['X-Timestamp'], h['X-Event-ID'], JSON.stringify(posts[0].payload));
+    assert.equal(h['X-Signature'], expected, '开关打开后 SaaS 必须 v2 签名串');
+  } finally {
+    if (saved === undefined) delete process.env.XIAOYI_WEBHOOK_SIGN_V2;
+    else process.env.XIAOYI_WEBHOOK_SIGN_V2 = saved;
+  }
+});

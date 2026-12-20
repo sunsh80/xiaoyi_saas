@@ -36,8 +36,8 @@ test('① 签名与 SaaS 侧对称：sha256=<hex> of HMAC(`${timestamp}.${rawBod
   assert.ok(saasHandlerPath, 'SaaS webhook handler 未找到，跨仓签名契约无法核实');
   const saasHandler = fs.readFileSync(saasHandlerPath, 'utf8');
   // 跨仓遗留项①收口：SaaS 接收端已上 v2 双验签，签名算法集中到共享工具。
-  // 判据同步更新：handler 必须引用工具，工具必须仍收 legacy（本侧发送端此刻是旧串），
-  // 否则发布顺序乱序会让已付回执 401、账本卡 payable。
+  // 发布顺序：接收端新旧都收 → 发送端由 XIAOYI_WEBHOOK_SIGN_V2=1 切 v2 →
+  // 稳定后 XIAOYI_WEBHOOK_REQUIRE_V2=1 撤旧。工具必须同时具备双串与撤旧开关。
   assert.match(saasHandler, /utils\/xiaoyiWebhookSignature\.js/);
   assert.match(saasHandler, /startsWith\('PAID-'\)/);
   const saasUtilPath = path.resolve(saasHandlerPath, '../../../../utils/xiaoyiWebhookSignature.js');
@@ -46,6 +46,7 @@ test('① 签名与 SaaS 侧对称：sha256=<hex> of HMAC(`${timestamp}.${rawBod
   assert.match(saasUtil, /\$\{timestamp\}\.\$\{rawBody\}/);
   assert.match(saasUtil, /\$\{timestamp\}\.\$\{eventId\}\.\$\{rawBody\}/);
   assert.match(saasUtil, /crypto\.timingSafeEqual/);
+  assert.match(saasUtil, /XIAOYI_WEBHOOK_REQUIRE_V2/);
 });
 
 test('② 幂等键 PAID-<out_bill_no>，重试不换号', () => {

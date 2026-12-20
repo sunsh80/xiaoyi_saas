@@ -60,10 +60,12 @@ function buildSignature(secret, timestamp, payloadString) {
 
 /**
  * T3.4：按来源平台解析回执目标 + 密钥。
- * 双轨纪律（跨仓库契约）：
- *   - SaaS（code='saas' 或未设置 source_platform_code）→ 旧签名 `${ts}.${body}` + 旧 URL。
- *     SaaS 接收端 xiaoyiLoadingCompleted.js 在另一仓库，尚未支持 v2；单方面切 v2 会 401 断资金链。
- *   - 新第三方租户 → 平台 callback_url + v2 签名（${ts}.${eventId}.${body}）。
+ * 双轨纪律（跨仓库契约，发布顺序红线）：
+ *   - URL：SaaS（code='saas' 或未设置 source_platform_code）走旧 URL；
+ *     新第三方租户走平台 callback_url。
+ *   - 签名：SaaS 默认 legacy `${ts}.${body}`；SaaS 接收端上双验签后，
+ *     由 XIAOYI_WEBHOOK_SIGN_V2=1 把 SaaS 也切到 v2 `${ts}.${eventId}.${body}`，
+ *     第三方租户始终 v2。默认不抢跑，切发送端前必须先部署接收端。
  */
 async function resolveTarget(order) {
   const code = order.source_platform_code || LEGACY_PLATFORM_CODE;
@@ -71,11 +73,13 @@ async function resolveTarget(order) {
   if (!platform || !platform.api_secret || platform.status !== 1) {
     return { ok: false, error: "PLATFORM_NOT_CONFIGURED" };
   }
-  const legacy = code === LEGACY_PLATFORM_CODE;
-  const url = legacy
+  const isSaas = code === LEGACY_PLATFORM_CODE;
+  const url = isSaas
     ? (process.env.XIAOYI_LOADING_REPORT_URL || TARGET_URL)
     : (platform.callback_url || null);
   if (!url) return { ok: false, error: "NO_CALLBACK_URL" };
+  const Sign = require("../utils/webhookSign");
+  const legacy = isSaas && !Sign.useV2();
   return { ok: true, platform, url, legacy };
 }
 

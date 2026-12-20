@@ -249,6 +249,37 @@ test('行为：admin.js 全局守卫不拦 /api/v1/*（第三方 API Key 体系�
   });
 });
 
+test('行为：api.js 守卫豁免 /auth/*（公开入驻不带 x-tenant-code 不进 tenantMiddleware）', async () => {
+  reset();
+  await withApp(apiRoutes, async (base) => {
+    const res = await fetch(`${base}/api/auth/tenant-register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const body = await res.json();
+    assert.equal(tenantCalls, 0, '认证端点不得触发 tenantMiddleware');
+    assert.notEqual(body.message, 'Missing x-tenant-code header or invalid context',
+      '公开派单方入驻不能被租户守卫打成 400');
+  });
+  const routes = fs.readFileSync(path.join(root, 'backend/routes/api.js'), 'utf8');
+  assert.match(routes, /req\.path\.startsWith\('\/auth\/'\)/);
+});
+
+test('行为：admin.js 全局守卫不拦 /api/auth/*（公开入驻注册链路）', async () => {
+  reset();
+  await withApp(adminRoutes, async (base) => {
+    const res = await fetch(`${base}/api/auth/tenant-register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.notEqual(res.status, 401, '/auth 公开端点不得被管理端 JWT 守卫拦下');
+  });
+  const routes = fs.readFileSync(path.join(root, 'backend/routes/admin.js'), 'utf8');
+  assert.match(routes, /req\.path\.startsWith\('\/auth\/'\)/);
+});
+
 // ---------------- 前端静态断言 ----------------
 
 test('静态：login.html 去掉 mock token 并接真实登录接口', () => {

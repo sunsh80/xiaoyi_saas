@@ -51,7 +51,10 @@ class AuthController {
       }
 
       // 检查手机号是否已被注册
-      const existingTenantPhone = await this.checkTenantPhoneExists(contact_phone);
+      // Express 以 router.post(path, AuthController.tenantRegister) 传函数引用，
+      // 调用时 this 为 undefined（类静态方法不自动绑定）。显式用类名引用，
+      // 否则公开入驻端点直接 500「Cannot read properties of undefined」。
+      const existingTenantPhone = await AuthController.checkTenantPhoneExists(contact_phone);
       if (existingTenantPhone) {
         return res.status(400).json({
           success: false,
@@ -60,7 +63,7 @@ class AuthController {
       }
 
       // 生成唯一的租户编码
-      let tenantCode = this.generateTenantCode();
+      let tenantCode = AuthController.generateTenantCode();
       let attempts = 0;
       
       // 确保生成的租户编码唯一（最多尝试 10 次）
@@ -70,7 +73,7 @@ class AuthController {
           break; // 编码可用，退出循环
         }
         // 编码已存在，重新生成
-        tenantCode = this.generateTenantCode();
+        tenantCode = AuthController.generateTenantCode();
         attempts++;
       }
 

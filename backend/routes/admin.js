@@ -18,6 +18,10 @@ router.use((req, res, next) => {
   // 若被 requireAdmin 全局拦下会全部 401「未登录或会话无效」→ 派单/自助/回调断链。
   // 与 api.js 的 /v1/ 豁免口径保持一致。
   if (req.path.startsWith('/v1/')) return next();
+  // T6 生产验收：公开认证/注册端点（含 /auth/tenant-register 派单方入驻）也会经过
+  // 本 router（挂在 /api 且先于 tenantRoutes），不能被管理端 JWT 全局守卫拦成 401。
+  // 本 router 只承载 40 个 /admin/* 端点，其余前缀一律放行给后续路由。
+  if (req.path.startsWith('/auth/')) return next();
   if (!requireAdmin(req, res)) return;
   next();
 });

@@ -90,3 +90,27 @@ test('T6.3: 无 JWT → 401', async () => {
   await AdminMchBindingController.list({ user: null, query: {} }, res);
   assert.equal(res.statusCode, 401);
 });
+
+test('T6.1: 入驻端点以函数引用挂载，tenantRegister 内不得用 this.*（生产验收回归）', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const src = fs.readFileSync(path.join(__dirname, '../backend/controllers/AuthController.js'), 'utf8');
+  const start = src.indexOf('static async tenantRegister');
+  const end = src.indexOf('static async workerRegister', start);
+  const segment = src.slice(start, end);
+  assert.ok(start > -1 && end > start);
+  assert.doesNotMatch(segment, /this\.\w+/, 'Express 传函数引用时 this 为 undefined，必须用类名');
+  assert.match(segment, /AuthController\.checkTenantPhoneExists/);
+  assert.match(segment, /AuthController\.generateTenantCode/);
+  const tenantRoutes = fs.readFileSync(path.join(__dirname, '../backend/routes/tenant.js'), 'utf8');
+  assert.match(tenantRoutes, /router\.post\('\/auth\/tenant-register', AuthController\.tenantRegister\)/);
+});
+
+test('T6.1: 公开 /auth/* 端点豁免租户守卫与管理端 JWT 守卫', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  for (const f of ['backend/routes/api.js', 'backend/routes/admin.js']) {
+    const src = fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    assert.match(src, /req\.path\.startsWith\('\/auth\/'\)/, f + ' 必须豁免 /auth/');
+  }
+});

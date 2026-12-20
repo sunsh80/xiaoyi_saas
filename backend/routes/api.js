@@ -45,7 +45,11 @@ router.use((req, res, next) => {
   }
   // T5 收口：总后台登录是系统级认证（查 admin_users，跨租户），
   // 不带 x-tenant-code。显式豁免，不依赖 tenantMiddleware 内部对 /auth 的跳过实现。
-  if (req.path.startsWith('/auth/admin/')) {
+  // T6 生产验收（2026-12-20）：认证/注册类端点一律不带租户上下文。tenantMiddleware
+  // 内部按 req.originalUrl.startsWith('/auth/') 跳过，但所有路由统一挂在 /api 下，
+  // originalUrl 实际是 /api/auth/...，该判断永远不命中 → 公开派单方入驻被打成
+  // 400「Missing x-tenant-code header or invalid context」。在此按 router 相对路径豁免。
+  if (req.path.startsWith('/auth/')) {
     return next();
   }
   tenantMiddleware(req, res, next);

@@ -75,8 +75,9 @@ test('① 对外文档存在、自包含且标注唯一权威与版本', () => {
   assert.ok(fs.existsSync(DOC_PATH));
   assert.ok(DOC.length > 12000, '文档须自包含，不得是空壳/链接列表');
   assert.match(DOC, /唯一对外权威接口文档/);
-  assert.match(DOC, /版本 \*\*v3\.4\*\*/);
+  assert.match(DOC, /版本 \*\*v3\.5\*\*/);
   assert.match(DOC, /v3\.4 修订说明（正式交付版）/);
+  assert.match(DOC, /v3\.5 修订说明（正向派单链路实证）/);
   assert.match(DOC, /https:\/\/api\.xiaoyibanyun\.com\/api\/v1/);
   for (const h of ['认证与凭据', '端点速查', '状态回调', '错误码汇总', '联调与上线检查清单', 'SDK 示例', '正式交付实例']) {
     assert.ok(DOC.includes(h), `缺少章节 ${h}`);
@@ -255,5 +256,32 @@ test('⑫ 正式交付实例与应付校准金额口径一致', () => {
   }
   assert.match(DOC, /校准必填/);
   assert.match(DOC, /Math\.round\(amount × 100\)/);
-  assert.match(DOC, /文档版本 \*\*v3\.4\*\*/);
+  assert.match(DOC, /文档版本 \*\*v3\.5\*\*/);
+});
+
+// v3.5：正向派单真实链路实证——漏传 loading_fee_cents 必被 400 MISSING_LOADING_FEE。
+// 真值从 ThirdPartyOrderController.parseLoadingFeeCents 取，防文档与实现漂移。
+test('⑬ 派单即锁装卸费口径与服务端校验一致', () => {
+  const ctrl = read(ORDER_CONTROLLER);
+  assert.match(ctrl, /function parseLoadingFeeCents\(value, amount, isLoading\)/);
+  assert.match(ctrl, /MISSING_LOADING_FEE/);
+  assert.match(ctrl, /INVALID_LOADING_FEE/);
+  assert.match(ctrl, /LOADING_FEE_EXCEEDS_AMOUNT/);
+  assert.match(ctrl, /const orderCents = Math\.round\(Number\(amount\) \* 100\)/);
+  assert.match(ctrl, /is_loading=true 时 loading_fee_cents 必填/);
+
+  for (const s of [
+    'v3.5 修订说明（正向派单链路实证）',
+    '15.5 正向派单链路实证与装卸费口径',
+    'MISSING_LOADING_FEE',
+    'Math.round(amount × 100)',
+    '不要发这一单',
+    'fail-closed',
+    '每张作业单',
+    '正向派单真实链路',
+  ]) {
+    assert.ok(DOC.includes(s), `对外文档缺少正向派单实证口径 ${s}`);
+  }
+  assert.match(DOC, /版本 \*\*v3\.5\*\*/);
+  assert.match(DOC, /文档版本 \*\*v3\.5\*\*/);
 });

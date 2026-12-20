@@ -184,6 +184,17 @@ test('T5.1: 失败标记三处都能在视图看到', async () => {
   assert.equal(r.failure_markers.failed_orders.count, 1);
   assert.equal(r.failure_markers.failed_orders.total_cents, 3000);
   assert.equal(r.failure_markers.fallback_payable.count, 1);
+  // 无 out_bill_no 的审计只进全局 failure_markers，差额必须单列可见（不丢事实）
+  assert.equal(r.unattributed_failure_markers.audit_failed, 1);
+  assert.equal(r.unattributed_failure_markers.fallback_payable, 1);
+  assert.match(r.unattributed_failure_markers.description, /out_bill_no/);
+});
+
+test('T5.1: 无失败标记时未归属差额为 0，不制造假告警', async () => {
+  reset();
+  const r = await Risk.getRiskView();
+  assert.equal(r.unattributed_failure_markers.audit_failed, 0);
+  assert.equal(r.unattributed_failure_markers.fallback_payable, 0);
 });
 
 test('T5.1: 无法归属的存量应付单列 unattributed，不计入平台敞口', async () => {

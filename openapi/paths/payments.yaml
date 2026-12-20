@@ -121,9 +121,33 @@ paths:
   /v1/webhook/incoming/saas/payable:
     post:
       summary: SaaS 应付/冲销通知
-      description: HMAC-SHA256 对称验签；event_type=order.loading.payable 落应付单，order.loading.payable.void 冲销。
+      description: |
+        v2 签名（webhookSign，借鉴 Standard Webhooks 机制，不引依赖）：
+        签名串 `${timestamp}.${eventId}.${rawBody}`，签名值 `X-Signature: sha256=<hex>`，
+        请求头 `X-Timestamp` / `X-Event-ID` / `X-Signature`；时间戳双向容差 300s，
+        常量时间比较，支持 `api_secret_next` 双密钥轮换。必须用原始 body 验签，勿重新序列化。
+        event_type=order.loading.payable 落应付单，order.loading.payable.void 冲销；
+        body 带 brand_tenant_id 不符服务端反查结果时 400。
+        注意：SaaS 接收小蚁作业完成上报（xiaoyiLoadingCompleted）仍是旧签名
+        `${timestamp}.${rawBody}`，方向相反、口径不同，勿混用。
       tags:
         - Payments
+      parameters:
+        - in: header
+          name: X-Timestamp
+          required: true
+          schema: { type: string }
+          description: Unix 秒级时间戳，双向 300s 容差
+        - in: header
+          name: X-Event-ID
+          required: true
+          schema: { type: string }
+          description: 消息 ID，进签名串并用于幂等
+        - in: header
+          name: X-Signature
+          required: true
+          schema: { type: string }
+          description: 'sha256=<hex>'
       requestBody:
         required: true
         content:

@@ -244,6 +244,13 @@ async function getRiskView(platformCode) {
     const markers = await collectFailureMarkers(connection);
     const failures = await collectPlatformFailures(connection);
     const claims = await listClaims(connection);
+    // 平台级失败计数依赖 payout_audit.out_bill_no → payout_orders → 品牌 → 平台反查；
+    // 无 out_bill_no 的审计仍能进全局 failure_markers，但平台级会偏低。
+    // 差额单列，避免"视图里看不到"被误读成"没有失败"。
+    const attributedAudit = Object.values(failures.audits)
+      .reduce((s, x) => s + (Number(x.audit_failed_count) || 0), 0);
+    const attributedFallback = Object.values(failures.fallbacks)
+      .reduce((s, x) => s + (Number(x.fallback_payable_count) || 0), 0);
     const platforms = configs.map(cfg => {
       const e = exposure.byCode[cfg.platform_code] ||
         { payable_count: 0, exposure_cents: 0, oldest_age_days: 0 };
@@ -270,6 +277,11 @@ async function getRiskView(platformCode) {
       platforms: platformCode
         ? platforms.filter(p => p.platform_code === platformCode) : platforms,
       failure_markers: markers,
+      unattributed_failure_markers: {
+        audit_failed: Math.max(0, (markers.audit_failed.count || 0) - attributedAudit),
+        fallback_payable: Math.max(0, (markers.fallback_payable.count || 0) - attributedFallback),
+        description: '审计无 out_bill_no 或无法反查品牌→平台，未计入平台级计数；全局 failure_markers 仍完整',
+      },
       unattributed: exposure.unattributed,
       claims: platformCode
         ? claims.filter(c => c.platform_code === platformCode) : claims,

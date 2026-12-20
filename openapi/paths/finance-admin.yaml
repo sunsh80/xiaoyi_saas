@@ -14,10 +14,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: query
           name: status
           schema:
@@ -65,10 +65,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: path
           name: id
           required: true
@@ -105,10 +105,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: path
           name: id
           required: true
@@ -154,10 +154,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: path
           name: id
           required: true
@@ -194,10 +194,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: query
           name: order_id
           schema:
@@ -244,10 +244,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: query
           name: start_date
           schema:
@@ -284,10 +284,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       responses:
         '200':
           description: 获取成功
@@ -321,10 +321,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       requestBody:
         required: true
         content:
@@ -384,10 +384,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       responses:
         '200':
           description: 获取成功
@@ -406,10 +406,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       responses:
         '200':
           description: 获取成功
@@ -428,10 +428,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       responses:
         '200':
           description: 获取成功
@@ -447,10 +447,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
       responses:
         '200':
           description: 更新成功
@@ -469,10 +469,10 @@ paths:
       parameters:
         - in: header
           name: x-tenant-code
-          required: true
+          required: false
           schema:
             type: string
-          description: 租户编码
+          description: 兼容保留的历史头；管理端以 Bearer JWT 定身份，api.js 对 /admin/ 跳过租户中间件，不读此头定租户
         - in: path
           name: id
           required: true

@@ -112,6 +112,13 @@ PayoutRiskViewResponse:
             $ref: '#/PayoutRiskPlatform'
         failure_markers:
           $ref: '#/PayoutFailureMarkers'
+        unattributed_failure_markers:
+          type: object
+          description: 无法归属到平台的失败标记差额（审计无 out_bill_no 或反查不到品牌→平台），全局 failure_markers 仍完整
+          properties:
+            audit_failed: { type: integer, description: 未归属的 payout.auto.failed 条数 }
+            fallback_payable: { type: integer, description: 未归属的关账失败回退 payable 条数 }
+            description: { type: string }
         unattributed:
           type: object
           description: 无法归属到任何出资平台的存量应付（如 SaaS 老链路），单列展示但不计入平台敞口

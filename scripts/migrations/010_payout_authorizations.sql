@@ -27,4 +27,4 @@ CREATE TABLE IF NOT EXISTS payout_authorizations (
     UNIQUE KEY uk_payout_auth_no (out_authorization_no),
     INDEX idx_payout_auth_worker (brand_tenant_id, worker_user_id),
     INDEX idx_payout_auth_state (state)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='微信免确认收款授权单（A2 甲）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='微信免确认收款授权单（A2 甲）';

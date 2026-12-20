@@ -148,7 +148,7 @@ CREATE TABLE IF NOT EXISTS mch_bindings (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_platform_status (platform_code, status),
     INDEX idx_mch_id (mch_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商户号绑定审批表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='商户号绑定审批表';
 
 CREATE TABLE IF NOT EXISTS rescue_claims (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -164,6 +164,6 @@ CREATE TABLE IF NOT EXISTS rescue_claims (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_platform_status (platform_code, status),
     INDEX idx_obligation (obligation_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='兜底代付追偿台账';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='兜底代付追偿台账';
 
 SELECT '012_third_party_dispatch migration OK' AS result;

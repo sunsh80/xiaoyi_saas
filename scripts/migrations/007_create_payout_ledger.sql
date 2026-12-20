@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS wechat_mch_transfer_config (
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
     UNIQUE KEY uk_mch_transfer_brand (brand_tenant_id),
     INDEX idx_mch_transfer_mch (mch_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='商家转账商户配置（按品牌租户路由）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='商家转账商户配置（按品牌租户路由）';
 
 CREATE TABLE IF NOT EXISTS payout_obligations (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -47,7 +47,7 @@ CREATE TABLE IF NOT EXISTS payout_obligations (
     UNIQUE KEY uk_obligation (biz_type, biz_ref, point_key),
     INDEX idx_obligation_status (status),
     INDEX idx_obligation_brand (brand_tenant_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='通用业务应付单（装卸费只是其中一条业务线）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='通用业务应付单（装卸费只是其中一条业务线）';
 
 CREATE TABLE IF NOT EXISTS payout_orders (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS payout_orders (
     UNIQUE KEY uk_payout_request (request_no),
     UNIQUE KEY uk_payout_out_bill_no (out_bill_no),
     INDEX idx_payout_state (state)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='发放单（一笔商家转账对应一行）';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='发放单（一笔商家转账对应一行）';
 
 CREATE TABLE IF NOT EXISTS payout_audit (
     id BIGINT PRIMARY KEY AUTO_INCREMENT,
@@ -79,4 +79,4 @@ CREATE TABLE IF NOT EXISTS payout_audit (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     INDEX idx_payout_audit_event (event_type),
     INDEX idx_payout_audit_request (request_no)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='发放账本审计流水';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='发放账本审计流水';

@@ -161,3 +161,36 @@ paths:
             application/json:
               schema:
                 $ref: '../components/schemas/common.yaml#/ErrorResponse'
+
+  # T5.3 工人救济①：可查（JWT 鉴权，只列自己名下 payable）
+  /finance/payable:
+    get:
+      summary: 查询工人名下应付装卸费（救济①可查）
+      description: |
+        复用 PayoutLedgerService.listPayableByWorker：金额只从账本整数分派生，
+        品牌/金额/商户号一律不接受调用方传入，worker_user_id 是唯一过滤维度。
+        附带出资平台、账龄与是否逾期（按出资平台 overdue_days 判定）。
+      tags:
+        - Finance
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: header
+          name: x-tenant-code
+          required: true
+          schema:
+            type: string
+          description: 租户编码
+      responses:
+        '200':
+          description: 获取成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayableListResponse'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'

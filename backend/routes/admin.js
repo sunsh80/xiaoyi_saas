@@ -4,6 +4,7 @@ const AdminFinanceController = require('../controllers/AdminFinanceController');
 const AdminReferralController = require('../controllers/AdminReferralController');
 const AdminReportController = require('../controllers/AdminReportController');
 const AdminTenantController = require('../controllers/AdminTenantController');
+const AdminPayoutRiskController = require('../controllers/AdminPayoutRiskController');
 
 // 租户管理路由
 router.get('/admin/tenants', AdminTenantController.getTenantList);
@@ -14,6 +15,15 @@ router.put('/admin/tenants/:id/reject', AdminTenantController.rejectTenant);
 router.put('/admin/tenants/:id', AdminTenantController.updateTenant);
 router.delete('/admin/tenants/:id', AdminTenantController.deleteTenant);
 router.put('/admin/tenants/:id/toggle-status', AdminTenantController.toggleTenantStatus);
+
+// T5 欠付风控与工人救济（管理端专用，controller 内显式校验管理员角色）
+router.get('/admin/payout/risks', AdminPayoutRiskController.getRisks);
+router.post('/admin/payout/risks/scan', AdminPayoutRiskController.scan);
+router.post('/admin/payout/risks/:platform_code/notify-overdue', AdminPayoutRiskController.notifyOverdue);
+router.put('/admin/payout/risks/:platform_code/unsuspend', AdminPayoutRiskController.unsuspend);
+router.post('/admin/payout/risks/rescue', AdminPayoutRiskController.approveRescue);
+router.put('/admin/payout/risks/rescue/:claim_id/paid', AdminPayoutRiskController.confirmRescuePaid);
+router.put('/admin/payout/risks/claims/:claim_id/recovered', AdminPayoutRiskController.confirmClaimRecovered);
 
 // 报表统计路由
 router.get('/admin/reports/statistics', AdminReportController.getStatistics);

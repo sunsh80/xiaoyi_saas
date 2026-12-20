@@ -1,0 +1,202 @@
+# ============================================================
+# 欠付风控与工人救济模块 Schema（T5）
+# 命名：PascalCase；请求体 *Request 后缀；响应 *Response 后缀
+# ============================================================
+
+PayoutRiskPlatform:
+  type: object
+  properties:
+    platform_code:
+      type: string
+      description: 出资方平台编码（orders.payer_platform_code，服务端反查的权威来源）
+      example: "partner_a"
+    status:
+      type: integer
+      enum: [0, 1, 2]
+      description: "0-禁用, 1-启用, 2-欠付冻结(SUSPENDED)"
+    credit_limit_cents:
+      type: integer
+      description: 平台维度总信用额度（整数分），默认 10000
+      example: 10000
+    overdue_days:
+      type: integer
+      description: 账龄阈值（天）
+      example: 7
+    rescue_after_days:
+      type: integer
+      description: 兜底代付触发天数
+      example: 15
+    exposure_cents:
+      type: integer
+      description: 风险敞口 = 该平台名下 status IN (payable, claimed) 的 obligation 金额之和（分）
+      example: 12500
+    payable_count:
+      type: integer
+      description: 敞口内应付点笔数
+    oldest_age_days:
+      type: integer
+      description: 最早一笔应付的账龄（天）
+    over_limit:
+      type: boolean
+      description: 敞口已达/超过额度，只标记不隐藏（借鉴 daftar over_limit 口径）
+    failed_orders_count:
+      type: integer
+      description: payout_orders.state=failed 笔数
+    failed_orders_cents:
+      type: integer
+      description: payout_orders.state=failed 金额（分）
+    audit_failed_count:
+      type: integer
+      description: payout_audit.event_type=payout.auto.failed 笔数
+    latest_failed_code:
+      type: string
+      nullable: true
+      description: 最近一次自动发放失败 code（来自审计 detail，不含 PII）
+    fallback_payable_count:
+      type: integer
+      description: 关账失败回退 payable 次数（审计 order.close 的 next=failed）
+    open_claims_count:
+      type: integer
+      description: 该平台 rescue_claims.status=open 笔数（未追偿完不解封）
+    open_claims_cents:
+      type: integer
+      description: 未追偿金额合计（分）
+
+PayoutFailureMarkers:
+  type: object
+  description: 失败标记三处聚合，平台侧必须可见
+  properties:
+    audit_failed:
+      type: object
+      properties:
+        count: { type: integer }
+        latest_code: { type: string, nullable: true }
+        latest_at: { type: string, format: date-time, nullable: true }
+    failed_orders:
+      type: object
+      properties:
+        count: { type: integer }
+        total_cents: { type: integer }
+    fallback_payable:
+      type: object
+      properties:
+        count: { type: integer }
+        description:
+          type: string
+          description: 关账失败后 obligation 回退 payable，可重试，未丢失
+
+PayoutRiskClaim:
+  type: object
+  properties:
+    id: { type: integer }
+    platform_code: { type: string }
+    obligation_id: { type: integer, nullable: true }
+    point_key: { type: string, nullable: true }
+    rescue_out_bill_no: { type: string, nullable: true }
+    amount_cents: { type: integer }
+    status: { type: string, enum: [open, recovered, written_off] }
+    approved_by: { type: integer, nullable: true }
+    approved_at: { type: string, format: date-time, nullable: true }
+
+PayoutRiskViewResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: object
+      properties:
+        generated_at: { type: string, format: date-time }
+        platforms:
+          type: array
+          items:
+            $ref: '#/PayoutRiskPlatform'
+        failure_markers:
+          $ref: '#/PayoutFailureMarkers'
+        unattributed:
+          type: object
+          description: 无法归属到任何出资平台的存量应付（如 SaaS 老链路），单列展示但不计入平台敞口
+          properties:
+            payable_count: { type: integer }
+            exposure_cents: { type: integer }
+        claims:
+          type: array
+          items:
+            $ref: '#/PayoutRiskClaim'
+
+PayoutRiskScanResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: object
+      properties:
+        scanned: { type: integer, description: 参与扫描的平台数 }
+        suspended:
+          type: array
+          description: 本轮被冻结的平台编码
+          items: { type: string }
+        unchanged:
+          type: array
+          items: { type: string }
+        exposure_cents: { type: integer, description: 全部平台敞口合计（分） }
+
+PayoutRiskActionResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    message: { type: string }
+    data:
+      type: object
+      nullable: true
+      description: 动作详情（平台编码、金额、审计事件等）
+
+PayoutRescueRequest:
+  type: object
+  required: [platform_code, obligation_id]
+  properties:
+    platform_code:
+      type: string
+      description: 被兜底的出资平台编码
+    obligation_id:
+      type: integer
+      description: 小蚁自有资金代付覆盖的 obligation id
+    rescue_out_bill_no:
+      type: string
+      description: 线下代付凭证单号（可选，留痕用）
+
+PayoutOverdueNoticeRequest:
+  type: object
+  properties:
+    note:
+      type: string
+      description: 催缴备注（可选，进入通知 payload，不要放 PII）
+
+PayableItem:
+  type: object
+  properties:
+    id: { type: integer }
+    biz_type: { type: string }
+    biz_ref: { type: string }
+    point_key: { type: string }
+    amount_cents: { type: integer }
+    brand_tenant_id: { type: integer }
+    payer_platform_code: { type: string, nullable: true }
+    payout_channel: { type: string }
+    status: { type: string }
+    age_days: { type: integer }
+    overdue: { type: boolean, description: 账龄是否超过平台 overdue_days }
+    created_at: { type: string, format: date-time }
+
+PayableListResponse:
+  type: object
+  properties:
+    success: { type: boolean, example: true }
+    data:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/PayableItem'
+        total_cents: { type: integer }
+        count: { type: integer }

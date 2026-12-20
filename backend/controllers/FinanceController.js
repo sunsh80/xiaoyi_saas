@@ -5,6 +5,7 @@ const Order = require('../models/Order');
 const Commission = require('../models/Commission');
 const SystemConfig = require('../models/SystemConfig');
 const PayoutIssuanceService = require('../services/PayoutIssuanceService');
+const PayoutRiskService = require('../services/PayoutRiskService');
 
 class FinanceController {
   /**
@@ -251,6 +252,42 @@ class FinanceController {
       });
     } catch (error) {
       console.error('支付回调错误:', error);
+      res.status(500).json({
+        success: false,
+        message: '服务器内部错误'
+      });
+    }
+  }
+
+  /**
+   * T5.3 工人救济①可查：查自己名下的应付装卸费。
+   * 金额/品牌/商户号只从账本整数分派生，worker_user_id 是唯一过滤维度；
+   * 不看请求头里自行声明的租户身份（tenantMiddleware 已定租户）。
+   */
+  static async getPayable(req, res) {
+    try {
+      const userId = Number(req.user && req.user.userId);
+      if (!(userId > 0)) {
+        return res.status(401).json({ success: false, message: '未登录或会话无效' });
+      }
+      const result = await PayoutRiskService.listPayableForWorker(userId);
+      if (!result.ok) {
+        return res.status(result.status || 503).json({
+          success: false,
+          code: result.code || 'LEDGER_UNAVAILABLE',
+          message: result.message || '账本不可用'
+        });
+      }
+      res.json({
+        success: true,
+        data: {
+          items: result.items,
+          count: result.count,
+          total_cents: result.total_cents
+        }
+      });
+    } catch (error) {
+      console.error('FinanceController.getPayable error:', error);
       res.status(500).json({
         success: false,
         message: '服务器内部错误'

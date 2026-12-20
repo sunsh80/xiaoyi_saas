@@ -167,6 +167,13 @@ try {
   console.error('CallbackRetryWorker 启动失败（不影响主服务）:', workerErr.message);
 }
 
+// T5.2 欠付风控扫描器：定时按平台汇总敞口并冻结违约方；解封不自动化
+try {
+  require('./services/PayoutRiskWorker').start();
+} catch (workerErr) {
+  console.error('PayoutRiskWorker 启动失败（不影响主服务）:', workerErr.message);
+}
+
 app.listen(PORT, () => {
   console.log(`小蚁搬运后端服务启动在端口 ${PORT}`);
   console.log(`API 文档地址：http://localhost:${PORT}/api-docs`);

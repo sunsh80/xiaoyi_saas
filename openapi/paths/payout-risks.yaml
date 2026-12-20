@@ -1,0 +1,218 @@
+# ============================================================
+# 欠付风控与工人救济路径 - AdminPayoutRisk（T5，7 端点）
+# 模块: payout-risks
+# 鉴权：bearerAuth（平台管理员）。管理端不读 x-tenant-code 定身份，
+#       平台归属一律由服务端按 orders.payer_platform_code 反查，防止越权选租户。
+# ============================================================
+
+paths:
+  /admin/payout/risks:
+    get:
+      summary: 平台欠付风险视图（管理后台）
+      description: |
+        聚合三处失败标记：payout_audit 的 payout.auto.failed、
+        payout_orders.state=failed、关账失败回退 payable（order.close next=failed）。
+        敞口按**平台维度**汇总其名下所有出资品牌的应付，不按品牌分别计算（防漏）。
+        无法归属到出资平台的存量应付单列为 unattributed，不计入平台敞口、不触发停派。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: platform_code
+          schema:
+            type: string
+          description: 只看指定出资平台；不传则返回全部
+      responses:
+        '200':
+          description: 获取成功
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskViewResponse'
+        '401':
+          description: 未授权
+        '500':
+          description: 账本不可用
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/common.yaml#/ErrorResponse'
+
+  /admin/payout/risks/scan:
+    post:
+      summary: 触发风控扫描（累计应付阈值停派）
+      description: |
+        敞口 ≥ third_party_platforms.credit_limit_cents（默认 10000 分 = 100 元）
+        且最早一笔账龄 > overdue_days 时，把平台 status 置 2 SUSPENDED；
+        新派单由 apiKeyAuth 返回 403 PLATFORM_SUSPENDED，已有订单不受影响。
+        冻结后仍允许回款/关账/追偿（避免还不了钱的死锁），解封只能由管理员显式执行。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          description: 扫描完成
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskScanResponse'
+        '401':
+          description: 未授权
+
+  /admin/payout/risks/{platform_code}/notify-overdue:
+    post:
+      summary: 向出资平台推逾期催缴通知（救济②）
+      description: |
+        出站事件 order.loading.payable.overdue，统一 webhook 签名 v2，
+        复用 order_callbacks 队列与重投扫描器。只通知、不动钱、不自动解封。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: platform_code
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/payout-risk.yaml#/PayoutOverdueNoticeRequest'
+      responses:
+        '200':
+          description: 已入队投递
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+        '400':
+          description: 平台无逾期敞口或无回调地址
+        '401':
+          description: 未授权
+        '404':
+          description: 平台不存在
+
+  /admin/payout/risks/{platform_code}/unsuspend:
+    put:
+      summary: 管理员解封平台（不自动恢复）
+      description: |
+        前置条件（全部满足才放行）：当前 status=2、敞口已降到阈值以下、
+        rescue_claims 无 open 记录。违约方不能自助解封，端点只在管理端。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: platform_code
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: 已解封
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+        '409':
+          description: 敞口未清零 / 存在 open 追偿 / 平台未冻结
+        '401':
+          description: 未授权
+        '404':
+          description: 平台不存在
+
+  /admin/payout/risks/rescue:
+    post:
+      summary: 人工审批兜底代付（救济③，唯一允许小蚁碰钱的场景）
+      description: |
+        硬约束：管理员显式审批，系统不得自动触发。判据：出资平台已 SUSPENDED、
+        该 obligation 逾期 ≥ rescue_after_days、状态仍为 payable/claimed 且通道为 xiaoyi。
+        审批后把 payout_channel 改 xiaoyi_rescue（常规发放 fail-closed 不再碰它，
+        防重复出金）并生成 rescue_claims(open)。实际代付由管理员线下完成，
+        再用 /rescue/{claim_id}/paid 关账。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '../components/schemas/payout-risk.yaml#/PayoutRescueRequest'
+      responses:
+        '201':
+          description: 审批通过，追偿台账 open
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+        '400':
+          description: 参数不合法
+        '401':
+          description: 未授权
+        '409':
+          description: 未满足审批判据或已代付
+
+  /admin/payout/risks/rescue/{claim_id}/paid:
+    put:
+      summary: 确认兜底代付完成并关账
+      description: 把 obligation 置 paid、写 payout.rescue.paid 审计；追偿记录保持 open 直到回款确认。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: claim_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 已关账
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+        '401':
+          description: 未授权
+        '404':
+          description: 追偿记录不存在
+        '409':
+          description: 状态不允许（已关账或已核销）
+
+  /admin/payout/risks/claims/{claim_id}/recovered:
+    put:
+      summary: 确认追偿回款（open → recovered）
+      description: 未 recovered 的 open 记录会阻断平台解封。系统不自动扣款，只保证记录完整、可查、阻断解封。
+      tags:
+        - AdminPayoutRisk
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: path
+          name: claim_id
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: 已确认回款
+          content:
+            application/json:
+              schema:
+                $ref: '../components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+        '401':
+          description: 未授权
+        '404':
+          description: 追偿记录不存在
+        '409':
+          description: 状态不是 open

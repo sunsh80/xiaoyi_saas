@@ -13,6 +13,16 @@ class ThirdPartyPlatform {
     this.api_secret = data.api_secret;
     this.callback_url = data.callback_url;
     this.adapter_class = data.adapter_class;
+    // T1.3 增量字段必须映射到实例：apiKeyAuth 依赖 owner_tenant_id 定租户身份，
+    // T5 风控/密钥轮换依赖其余字段。漏映射会让 findByApiKey 返回的对象
+    // owner_tenant_id=undefined → 任何平台都被判 403 PLATFORM_NOT_MIGRATED（T5.6 E2E 实测发现）。
+    this.owner_tenant_id = data.owner_tenant_id;
+    this.subscribed_events = data.subscribed_events;
+    this.api_secret_next = data.api_secret_next;
+    this.funding_mch_ref = data.funding_mch_ref;
+    this.credit_limit_cents = data.credit_limit_cents;
+    this.overdue_days = data.overdue_days;
+    this.rescue_after_days = data.rescue_after_days;
     this.status = data.status;
     this.created_at = data.created_at;
     this.updated_at = data.updated_at;

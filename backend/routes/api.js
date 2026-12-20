@@ -84,6 +84,8 @@ router.get('/orders/:orderId/track', MapController.getOrderTrack);
 // 财务管理 API
 // ======================
 router.get('/finance/account', FinanceController.getAccount);
+// T5.3 工人救济①可查（JWT 鉴权，只列自己名下 payable）
+router.get('/finance/payable', FinanceController.getPayable);
 router.post('/finance/withdrawals', FinanceController.requestWithdrawal);
 router.get('/finance/withdrawals', FinanceController.getWithdrawalHistory);
 router.get('/finance/payments', FinanceController.getPaymentHistory);

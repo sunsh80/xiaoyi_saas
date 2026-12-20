@@ -33,6 +33,8 @@ tags:
     description: 用户端财务
   - name: AdminFinance
     description: 管理端财务
+  - name: AdminPayoutRisk
+    description: 欠付风控与工人救济（T5）
   - name: Referral
     description: 用户端推荐
   - name: AdminReferral
@@ -150,6 +152,26 @@ paths:
     $ref: './paths/finance-admin.yaml#/paths/~1admin~1commission~1config'
   /admin/orders/{id}/commission:
     $ref: './paths/finance-admin.yaml#/paths/~1admin~1orders~1{id}~1commission'
+
+  # ---- AdminPayoutRisk (7, T5 风控救济) ----
+  /admin/payout/risks:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks'
+  /admin/payout/risks/scan:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1scan'
+  /admin/payout/risks/{platform_code}/notify-overdue:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1{platform_code}~1notify-overdue'
+  /admin/payout/risks/{platform_code}/unsuspend:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1{platform_code}~1unsuspend'
+  /admin/payout/risks/rescue:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1rescue'
+  /admin/payout/risks/rescue/{claim_id}/paid:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1rescue~1{claim_id}~1paid'
+  /admin/payout/risks/claims/{claim_id}/recovered:
+    $ref: './paths/payout-risks.yaml#/paths/~1admin~1payout~1risks~1claims~1{claim_id}~1recovered'
+
+  # ---- Finance (5, T5.3 工人应付查询) ----
+  /finance/payable:
+    $ref: './paths/finance.yaml#/paths/~1finance~1payable'
 
   # ---- Referral (7) ----
   /referral/campaigns:
@@ -349,6 +371,28 @@ components:
       $ref: './components/schemas/platform.yaml#/MchBindingApplyRequest'
     RescueClaim:
       $ref: './components/schemas/platform.yaml#/RescueClaim'
+
+    # ---- PayoutRisk（T5 风控救济）----
+    PayoutRiskPlatform:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRiskPlatform'
+    PayoutFailureMarkers:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutFailureMarkers'
+    PayoutRiskClaim:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRiskClaim'
+    PayoutRiskViewResponse:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRiskViewResponse'
+    PayoutRiskScanResponse:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRiskScanResponse'
+    PayoutRiskActionResponse:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRiskActionResponse'
+    PayoutRescueRequest:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutRescueRequest'
+    PayoutOverdueNoticeRequest:
+      $ref: './components/schemas/payout-risk.yaml#/PayoutOverdueNoticeRequest'
+    PayableItem:
+      $ref: './components/schemas/payout-risk.yaml#/PayableItem'
+    PayableListResponse:
+      $ref: './components/schemas/payout-risk.yaml#/PayableListResponse'
 
     # ---- Tenant ----
     Tenant:

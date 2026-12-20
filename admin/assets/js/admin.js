@@ -28,12 +28,20 @@ function initializeApp() {
 }
 
 function checkAuthStatus() {
-  // 检查用户是否已登录
+  // 检查用户是否已登录；同时校验 token 是否真为管理端 JWT（mock/过期 token 一律踢回登录页）
   const token = localStorage.getItem('admin_token');
   if (!token) {
-    // 如果未登录，重定向到登录页
     window.location.href = 'login.html';
+    return;
   }
+  fetch('/api/auth/admin/me', { headers: { 'Authorization': `Bearer ${token}` } })
+    .then(function (r) {
+      if (!r.ok) {
+        localStorage.removeItem('admin_token');
+        window.location.href = 'login.html';
+      }
+    })
+    .catch(function () { /* 网络异常时保留本地态，由 apiRequest 的 401 兜底 */ });
 }
 
 function initializeSidebar() {
@@ -534,6 +542,11 @@ function apiRequest(url, method = 'GET', data = null) {
   
   return fetch(`/api/admin/${url}`, options)
     .then(response => {
+      if (response.status === 401) {
+        localStorage.removeItem('admin_token');
+        window.location.href = 'login.html';
+        throw new Error('未登录或会话已过期');
+      }
       if (!response.ok) {
         throw new Error(`HTTP error! status: ${response.status}`);
       }

@@ -146,7 +146,9 @@
         <div class="form-group forgot-password">
           <a href="#" id="forgotPasswordLink">忘记密码？</a>
         </div>
-        
+
+        <div id="loginError" class="error-message"></div>
+
         <button type="submit" class="btn btn-login">
           <i class="fas fa-sign-in-alt me-2"></i>登录
         </button>
@@ -185,20 +187,36 @@
       }
     });
     
-    function simulateLogin(username, password) {
-      // 显示加载状态
+    // T5 收口：真实登录 /api/auth/admin/login，签发的 JWT 供 /api/admin/* 使用。
+    // 不再写死 mock token——否则 JWT 中间件解析失败、req.user 为空，存量 admin 端点无法校验角色。
+    async function simulateLogin(username, password) {
       const submitBtn = document.querySelector('.btn-login');
       const originalText = submitBtn.innerHTML;
+      const errEl = document.getElementById('loginError');
       submitBtn.innerHTML = '<span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>登录中...';
       submitBtn.disabled = true;
-      
-      // 模拟API请求延迟
-      setTimeout(function() {
-        // 这里应该调用实际的登录API
-        // 模拟成功登录
-        localStorage.setItem('admin_token', 'mock_admin_token_for_demo');
+      if (errEl) errEl.style.display = 'none';
+
+      try {
+        const response = await fetch('/api/auth/admin/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        const data = await response.json().catch(function () { return {}; });
+        if (!response.ok || !data.success || !data.data || !data.data.token) {
+          throw new Error(data.message || ('登录失败（HTTP ' + response.status + '）'));
+        }
+        localStorage.setItem('admin_token', data.data.token);
         window.location.href = 'index.html';
-      }, 1500);
+      } catch (e) {
+        if (errEl) {
+          errEl.textContent = e.message || '登录失败，请稍后重试';
+          errEl.style.display = 'block';
+        }
+        submitBtn.innerHTML = originalText;
+        submitBtn.disabled = false;
+      }
     }
     
     document.getElementById('forgotPasswordLink').addEventListener('click', function(e) {

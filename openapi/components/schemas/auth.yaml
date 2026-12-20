@@ -101,3 +101,62 @@ UserInfoResponse:
           $ref: 'auth.yaml#/User'
         tenant:
           $ref: 'tenant.yaml#/Tenant'
+
+# ---- 总后台管理员认证（T5） ----
+AdminLogin:
+  type: object
+  required:
+    - username
+    - password
+  properties:
+    username:
+      type: string
+      description: admin_users.username
+    password:
+      type: string
+      description: 明文密码，仅用于 bcrypt 比对，不落库、不进日志
+
+AdminAuthResponse:
+  type: object
+  properties:
+    success:
+      type: boolean
+      example: true
+    message:
+      type: string
+      example: 登录成功
+    data:
+      type: object
+      properties:
+        token:
+          type: string
+          description: JWT（24h），供 /api/admin/* 的 Bearer 鉴权使用
+        user:
+          type: object
+          properties:
+            id:
+              type: integer
+            username:
+              type: string
+            real_name:
+              type: string
+              nullable: true
+            role:
+              type: string
+              enum: [super_admin, admin]
+
+AdminInfoResponse:
+  type: object
+  properties:
+    success:
+      type: boolean
+      example: true
+    data:
+      type: object
+      properties:
+        userId:
+          type: integer
+        username:
+          type: string
+        role:
+          type: string

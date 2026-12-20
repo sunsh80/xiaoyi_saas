@@ -6,6 +6,16 @@ const AdminReportController = require('../controllers/AdminReportController');
 const AdminTenantController = require('../controllers/AdminTenantController');
 const AdminPayoutRiskController = require('../controllers/AdminPayoutRiskController');
 const AdminMchBindingController = require('../controllers/AdminMchBindingController');
+const { requireAdmin } = require('../utils/adminRole');
+
+// T5 收口：总后台 40 个存量端点统一角色校验。
+// 此前 admin/login.html 写死 mock_admin_token_for_demo → JWT 解析失败 → req.user 为空，
+// 一旦加校验会把现网后台全部打成 401；现已接 /api/auth/admin/login 真实签发 JWT。
+// utils/adminRole.js 是唯一角色白名单来源，新增 Controller 内的显式校验保持幂等。
+router.use((req, res, next) => {
+  if (!requireAdmin(req, res)) return;
+  next();
+});
 
 // 租户管理路由
 router.get('/admin/tenants', AdminTenantController.getTenantList);

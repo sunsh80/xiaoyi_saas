@@ -8,6 +8,7 @@ const tenantMiddleware = require('../middleware/tenant');
 
 // 引入控制器（必须在使用前 require）
 const AuthController = require('../controllers/AuthController');
+const AdminAuthController = require('../controllers/AdminAuthController');
 const OrderController = require('../controllers/OrderController');
 const FinanceController = require('../controllers/FinanceController');
 const ReferralController = require('../controllers/ReferralController');
@@ -42,6 +43,11 @@ router.use((req, res, next) => {
   if (req.path.startsWith('/v1/')) {
     return next();
   }
+  // T5 收口：总后台登录是系统级认证（查 admin_users，跨租户），
+  // 不带 x-tenant-code。显式豁免，不依赖 tenantMiddleware 内部对 /auth 的跳过实现。
+  if (req.path.startsWith('/auth/admin/')) {
+    return next();
+  }
   tenantMiddleware(req, res, next);
 });
 
@@ -52,6 +58,10 @@ router.post('/auth/register', AuthController.register);
 router.post('/auth/login', AuthController.login);
 router.get('/auth/me', AuthController.getCurrentUser);
 router.put('/auth/change-password', AuthController.changePassword);
+
+// 总后台管理员认证（系统级，不走租户中间件；签发的 JWT 供 /api/admin/* 使用）
+router.post('/auth/admin/login', AdminAuthController.login);
+router.get('/auth/admin/me', AdminAuthController.me);
 
 // ======================
 // 订单管理 API

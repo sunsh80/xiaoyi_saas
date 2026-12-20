@@ -63,7 +63,7 @@ tags:
 # JSON Pointer 转义: / → ~1
 # ============================================================
 paths:
-  # ---- Authentication (4) ----
+  # ---- Authentication (6) ----
   /auth/register:
     $ref: './paths/auth.yaml#/paths/~1auth~1register'
   /auth/login:
@@ -72,6 +72,10 @@ paths:
     $ref: './paths/auth.yaml#/paths/~1auth~1me'
   /auth/change-password:
     $ref: './paths/auth.yaml#/paths/~1auth~1change-password'
+  /auth/admin/login:
+    $ref: './paths/auth.yaml#/paths/~1auth~1admin~1login'
+  /auth/admin/me:
+    $ref: './paths/auth.yaml#/paths/~1auth~1admin~1me'
 
   # ---- Orders (8) ----
   /orders:
@@ -309,6 +313,12 @@ components:
       $ref: './components/schemas/auth.yaml#/AuthResponse'
     UserInfoResponse:
       $ref: './components/schemas/auth.yaml#/UserInfoResponse'
+    AdminLogin:
+      $ref: './components/schemas/auth.yaml#/AdminLogin'
+    AdminAuthResponse:
+      $ref: './components/schemas/auth.yaml#/AdminAuthResponse'
+    AdminInfoResponse:
+      $ref: './components/schemas/auth.yaml#/AdminInfoResponse'
 
     # ---- Order ----
     OrderPayload:

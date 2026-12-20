@@ -1,0 +1,181 @@
+'use strict';
+
+/**
+ * 对外第三方租户 API 文档 判据（2026-12-20）
+ *
+ * 背景：仓库原有 docs/第三方订单API接入指南.md 混了「遗留 SaaS 双轨链路」与
+ * 「新第三方租户 v2 契约」两套口径：正文教 x-tenant-code、给旧签名算法
+ * `${eventType}.${timestamp}.${JSON.stringify(data)}`，还夹带内部表名/服务文件路径。
+ * 直接发给第三方会造成接驳错误。因此新建独立对外文档，并用本判据锁死三件事：
+ *   ① 口径唯一（新第三方 v2，不含遗留口径与内部实现标识）
+ *   ② 端点/事件/字段与代码契约一致（防文档漂移）
+ *   ③ 旧指南必须带「勿对外交付」横幅并指向新文档
+ */
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const ROOT = path.join(__dirname, '..');
+const DOC_PATH = path.join(ROOT, 'docs', '第三方租户API接口文档.md');
+const LEGACY_PATH = path.join(ROOT, 'docs', '第三方订单API接入指南.md');
+const V1_ROUTES = path.join(ROOT, 'backend', 'routes', 'v1.js');
+const CALLBACK_SERVICE = path.join(ROOT, 'backend', 'services', 'StatusCallbackService.js');
+const ORDER_SCHEMA = path.join(ROOT, 'openapi', 'components', 'schemas', 'third-party.yaml');
+
+const read = (p) => fs.readFileSync(p, 'utf8');
+const DOC = read(DOC_PATH);
+const LEGACY = read(LEGACY_PATH);
+
+// 只允许出现在内部文档、绝不能出现在对外交付物里的实现标识
+const INTERNAL_MARKERS = [
+  'backend/',
+  'LoadingReportService',
+  'StatusCallbackService',
+  'ThirdPartyPlatform',
+  'PayoutLedgerService',
+  'payout_obligations',
+  'payout_orders',
+  'payout_audit',
+  'incoming_webhook_logs',
+  'configEncryption',
+  'api_secret_next',
+  'wechat_mch_transfer_config',
+  'XIAOYI_PAYOUT_REAL',
+  'enc:v2',
+  'order_callbacks',
+];
+
+// 把 v1.js 中所有 apiKeyAuth 保护的路由还原为对外完整路径
+function apiKeyEndpoints() {
+  const src = read(V1_ROUTES);
+  const re = /router\.(?:get|post|put|delete)\('([^']+)',\s*apiKeyAuth/g;
+  const out = new Set();
+  let m;
+  while ((m = re.exec(src)) !== null) {
+    out.add('/api/v1' + m[1].replace(/:([A-Za-z_]+)/g, '{$1}'));
+  }
+  return [...out];
+}
+
+// 从 OpenAPI ThirdPartyOrderCreate 提取第一层 properties 字段名
+function orderCreateFields() {
+  const src = read(ORDER_SCHEMA);
+  const block = src.slice(
+    src.indexOf('ThirdPartyOrderCreate:'),
+    src.indexOf('ThirdPartyOrder:')
+  );
+  return [...block.matchAll(/^    ([a-z_]+):$/gm)].map((m) => m[1]);
+}
+
+test('① 对外文档存在、自包含且标注唯一权威与版本', () => {
+  assert.ok(fs.existsSync(DOC_PATH));
+  assert.ok(DOC.length > 12000, '文档须自包含，不得是空壳/链接列表');
+  assert.match(DOC, /唯一对外权威接口文档/);
+  assert.match(DOC, /版本 \*\*v3\.2\*\*/);
+  assert.match(DOC, /https:\/\/api\.xiaoyibanyun\.com\/api\/v1/);
+  for (const h of ['认证与凭据', '端点速查', '状态回调', '错误码汇总', '联调与上线检查清单', 'SDK 示例']) {
+    assert.ok(DOC.includes(h), `缺少章节 ${h}`);
+  }
+});
+
+test('② 口径唯一：不得出现遗留旧签名算法的可复用示例', () => {
+  // 允许「不要复用旧算法」的否定提示，但不允许把旧算法写成可用口径/示例代码
+  assert.doesNotMatch(DOC, /签名算法：`HMAC-SHA256\(event_type/);
+  assert.doesNotMatch(DOC, /const signString = /);
+  assert.doesNotMatch(DOC, /createHmac\('sha256', apiSecret\)/);
+  assert.match(DOC, /不要复用任何/);
+  // 新第三方 v2 必须是唯一签名口径
+  assert.match(DOC, /\$\{timestamp\}\.\$\{eventId\}\.\$\{rawBody\}/);
+  assert.match(DOC, /sha256=<hex>/);
+  assert.match(DOC, /X-Event-ID/);
+  assert.match(DOC, /X-Timestamp/);
+  assert.match(DOC, /X-Signature/);
+  assert.match(DOC, /300 秒/);
+  assert.match(DOC, /timingSafeEqual/);
+  assert.match(DOC, /原始 body/i);
+});
+
+test('③ 身份模型：明确 x-tenant-code 被废弃，且不得把它写成请求头要求', () => {
+  assert.match(DOC, /不接受 `x-tenant-code`/);
+  assert.match(DOC, /API Key 唯一决定租户身份/);
+  assert.match(DOC, /X-Api-Key/);
+  for (const bad of [
+    '-H "x-tenant-code:',
+    "'x-tenant-code':",
+    'x-tenant-code: tenant_code_here',
+    '"x-tenant-code"',
+  ]) {
+    assert.ok(!DOC.includes(bad), `对外文档不得把 ${bad} 写成请求头/SDK 示例`);
+  }
+});
+
+test('④ 不得泄露内部实现标识（表名 / 服务文件路径 / 内部开关）', () => {
+  for (const marker of INTERNAL_MARKERS) {
+    assert.ok(!DOC.includes(marker), `对外文档不得含内部标识 ${marker}`);
+  }
+  // 不得写入任何疑似真实密钥值（64 位连续 hex）
+  assert.doesNotMatch(DOC, /[0-9a-f]{64}/i);
+});
+
+test('⑤ 端点清单与 backend/routes/v1.js 的 apiKeyAuth 路由一致（防漂移）', () => {
+  const eps = apiKeyEndpoints();
+  // /platforms/{code} 有 GET+PUT 两条路由，去重后为 9 个唯一路径
+  assert.ok(eps.length >= 9, `应能提取到至少 9 个 apiKeyAuth 端点，实际 ${eps.length}`);
+  for (const ep of eps) {
+    assert.ok(DOC.includes(ep), `对外文档端点速查缺少 ${ep}`);
+  }
+  assert.match(DOC, /\/api\/v1\/webhook\/incoming\/\{platform_code\}\/payable/);
+});
+
+test('⑥ 回调事件与 StatusCallbackService 一致，且含催缴事件', () => {
+  const src = read(CALLBACK_SERVICE);
+  // 只取头部「事件：」声明行，避免把 order.source 之类的属性访问误当作事件名
+  const declared = src.match(/事件：([^\n]+)/);
+  assert.ok(declared, '服务头部须声明事件清单');
+  const events = [...new Set([...declared[1].matchAll(/order\.[a-z_]+(?:\.[a-z_]+)*/g)].map((m) => m[0]))];
+  assert.equal(events.length, 4, '应提取到 4 个状态事件');
+  for (const ev of events) {
+    assert.ok(DOC.includes(ev), `对外文档缺少事件 ${ev}`);
+  }
+  assert.ok(src.includes('order.loading.payable.overdue') || DOC.includes('order.loading.payable.overdue'));
+  assert.match(DOC, /order\.loading\.payable\.overdue/);
+  assert.match(DOC, /\[1000, 2000, 4000\]/);
+  assert.match(DOC, /最多 3 次/);
+});
+
+test('⑦ 派单字段覆盖 OpenAPI ThirdPartyOrderCreate 全部 properties', () => {
+  const fields = orderCreateFields();
+  assert.ok(fields.length >= 20, `应提取到至少 20 个派单字段，实际 ${fields.length}`);
+  for (const f of fields) {
+    assert.ok(DOC.includes(f), `对外文档缺少派单字段 ${f}`);
+  }
+  // T2/T6 增量字段也必须对外可见
+  for (const f of ['payer_platform_code', 'plate_number', 'dry_run', 'subscribed_events', 'key_ref']) {
+    assert.ok(DOC.includes(f), `对外文档缺少字段 ${f}`);
+  }
+  assert.match(DOC, /整数分/);
+  assert.match(DOC, /派单即锁/);
+});
+
+test('⑧ 错误码、风控承诺与联调清单齐备', () => {
+  for (const code of [
+    'PLATFORM_SUSPENDED', 'PLATFORM_NOT_MIGRATED', 'TENANT_NOT_ACTIVE',
+    'INVALID_SIGNATURE', 'MISSING_LOADING_FEE', 'LOADING_FEE_EXCEEDS_AMOUNT',
+    'PAYER_BRAND_UNRESOLVED', 'OBLIGATION_NOT_CALIBRATABLE', 'BRAND_MISMATCH',
+  ]) {
+    assert.ok(DOC.includes(code), `对外文档缺少错误码 ${code}`);
+  }
+  assert.match(DOC, /欠付冻结/);
+  assert.match(DOC, /工人救济三层/);
+  assert.match(DOC, /双密钥轮换|双密钥/);
+  assert.match(DOC, /商户号绑定走\*\*人工审批\*\*/);
+  assert.match(DOC, /验签使用\*\*原始 body\*\*/);
+});
+
+test('⑨ 旧指南必须带勿对外横幅并指向新文档', () => {
+  assert.match(LEGACY, /内部参考文档，请勿对外交付/);
+  assert.match(LEGACY, /唯一对外权威/);
+  assert.match(LEGACY, /第三方租户API接口文档\.md/);
+  assert.match(LEGACY, /不适用于新接入的第三方租户/);
+});

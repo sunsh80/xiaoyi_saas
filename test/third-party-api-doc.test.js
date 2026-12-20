@@ -24,6 +24,7 @@ const CALLBACK_SERVICE = path.join(ROOT, 'backend', 'services', 'StatusCallbackS
 const SELF_SERVICE = path.join(ROOT, 'backend', 'services', 'PlatformSelfService.js');
 const ORDER_CONTROLLER = path.join(ROOT, 'backend', 'controllers', 'ThirdPartyOrderController.js');
 const ORDER_SCHEMA = path.join(ROOT, 'openapi', 'components', 'schemas', 'third-party.yaml');
+const PAYABLE_CONTROLLER = path.join(ROOT, 'backend', 'controllers', 'PlatformPayableController.js');
 
 const read = (p) => fs.readFileSync(p, 'utf8');
 const DOC = read(DOC_PATH);
@@ -74,9 +75,10 @@ test('① 对外文档存在、自包含且标注唯一权威与版本', () => {
   assert.ok(fs.existsSync(DOC_PATH));
   assert.ok(DOC.length > 12000, '文档须自包含，不得是空壳/链接列表');
   assert.match(DOC, /唯一对外权威接口文档/);
-  assert.match(DOC, /版本 \*\*v3\.3\*\*/);
+  assert.match(DOC, /版本 \*\*v3\.4\*\*/);
+  assert.match(DOC, /v3\.4 修订说明（正式交付版）/);
   assert.match(DOC, /https:\/\/api\.xiaoyibanyun\.com\/api\/v1/);
-  for (const h of ['认证与凭据', '端点速查', '状态回调', '错误码汇总', '联调与上线检查清单', 'SDK 示例']) {
+  for (const h of ['认证与凭据', '端点速查', '状态回调', '错误码汇总', '联调与上线检查清单', 'SDK 示例', '正式交付实例']) {
     assert.ok(DOC.includes(h), `缺少章节 ${h}`);
   }
 });
@@ -231,4 +233,27 @@ test('⑪ 真实接入暴露的 8 处口径已补齐（错误码从代码提取�
   assert.match(DOC, /接入前四项核对/);
   assert.match(DOC, /最小鉴权自检（六例/);
   assert.match(DOC, /专属状态回调端点/);
+});
+
+// v3.4：首个第三方接入方由演练态升为正式交付，补交付实例与校准金额口径。
+// 真值仍从代码取（不是抄一份清单），防止文档与实现再次漂移。
+test('⑫ 正式交付实例与应付校准金额口径一致', () => {
+  const ctrl = read(PAYABLE_CONTROLLER);
+  // 真值：校准通道只认整数分 amount_cents，缺失/非法金额返回 INVALID_AMOUNT
+  assert.match(ctrl, /const amountCents = Number\(data\.amount_cents\)/);
+  assert.match(ctrl, /INVALID_AMOUNT/);
+  assert.match(ctrl, /BRAND_MISMATCH/);
+
+  for (const s of [
+    '15 正式交付实例', 'luneng', '1623979720',
+    '/api/webhook/incoming/xiaoyi/order-status',
+    '/api/v1/webhook/incoming/luneng/payable',
+    '受控一次性展示', 'dry_run=1', '零重投', 'amount_cents',
+    'INVALID_AMOUNT', 'v2 签名',
+  ]) {
+    assert.ok(DOC.includes(s), `对外文档缺少正式交付口径 ${s}`);
+  }
+  assert.match(DOC, /校准必填/);
+  assert.match(DOC, /Math\.round\(amount × 100\)/);
+  assert.match(DOC, /文档版本 \*\*v3\.4\*\*/);
 });

@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# 生产 .env 键位核对（运维配置备份清单的只读判据，绝不打印任何值）
+#
+# 用途：新增的 3 个生产 .env 键必须纳入运维配置备份清单；本脚本只核对「键是否存在」
+#   并列出全部键名，供备份/恢复核对，不读取、不回显、不落盘任何密钥值。
+#
+# 用法：bash scripts/check-production-env-keys.sh
+set -euo pipefail
+
+XIAOYI_ENV="${XIAOYI_ENV:-/opt/xiaoyi-banyun/backend/.env}"
+SAAS_ENV="${SAAS_ENV:-/opt/wuliu-saas/.env}"
+
+# 清单：文件 | 键 | 用途（键名与用途可安全打印）
+ENTRIES=(
+  "${XIAOYI_ENV}|XIAOYI_PLATFORM_ENCRYPTION_KEY|小蚁第三方平台凭据 enc:v2 加解密主密钥"
+  "${XIAOYI_ENV}|XIAOYI_WEBHOOK_SIGN_V2|小蚁发送端切 v2 签名开关"
+  "${SAAS_ENV}|XIAOYI_WEBHOOK_REQUIRE_V2|SaaS 接收端撤旧（拒 legacy）开关"
+)
+
+MISS=0
+for entry in "${ENTRIES[@]}"; do
+  IFS='|' read -r file key desc <<<"${entry}"
+  if [[ ! -r "${file}" ]]; then
+    echo "MISS ${file} 不可读"
+    MISS=1
+    continue
+  fi
+  if grep -qE "^${key}=" "${file}"; then
+    echo "OK   ${file}  ${key}  # ${desc}"
+  else
+    echo "MISS ${file}  ${key}  # ${desc}"
+    MISS=1
+  fi
+done
+
+echo "--- 现有键名清单（仅键名，供运维备份核对） ---"
+for file in "${XIAOYI_ENV}" "${SAAS_ENV}"; do
+  if [[ -r "${file}" ]]; then
+    echo "[${file}]"
+    grep -oE '^[A-Za-z0-9_]+=' "${file}" | tr -d '=' | sort
+  fi
+done
+
+if [[ "${MISS}" -ne 0 ]]; then
+  echo "FAIL 存在缺失键，请补齐并纳入运维配置备份" >&2
+  exit 1
+fi
+echo "OK 3 个新增键全部在清单内"

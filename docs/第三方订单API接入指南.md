@@ -706,3 +706,31 @@ body 若带 `brand_tenant_id` 且与平台绑定租户不符 → 400。
 | ③ 可兜底 | 平台已冻结且逾期超过 `rescue_after_days`（默认 15 天）时，由**平台管理员显式审批**，小蚁用自有资金代付工人，通道转 `xiaoyi_rescue`（常规发放不再碰该点，防重复出金），并生成追偿台账 `open` |
 
 追偿记录 `open → recovered` 前不解封平台。代付是**唯一**允许小蚁碰钱的场景，常规仍是出资方商户号直付（A.6 不变）。系统不自动扣款，只保证记录完整、可查、阻断解封。
+
+---
+
+## 附录 C：入驻、审批与自助入口（2026-12-20，T6）
+
+### C.1 入驻（小程序）
+
+在「租户注册」勾选 **我是派单方**，补平台名称、平台编码（留空自动生成）、回调地址。提交后 `tenants` / `users` / `third_party_platforms` 三表同事务落 `status=0`（待审批），此时 API Key 为无效占位，不能派单。
+
+### C.2 审批与凭据
+
+总后台审批通过后，平台激活并生成 `X-Api-Key` 与 `api_secret`：
+
+- **凭据只在审批响应里一次性展示**，之后不回显、不进日志，请立即保存。
+- 租户身份由 API Key 绑定的 `owner_tenant_id` 唯一决定，`x-tenant-code` 不再作为身份依据（见 A.1）。
+- 入驻页可自助维护 `GET/PUT /api/v1/platforms/{code}`，路径里的 `code` 必须等于 Key 所属平台；只允许改 `name` / `callback_url` / `subscribed_events`，带 `status`、`credit_limit_cents`、`api_secret`、`dry_run` 等字段一律 400。
+
+### C.3 商户号绑定（人工审批）
+
+1. `POST /api/v1/platforms/{code}/mch-apply` 提交 `mch_id` / `app_id` / `serial_no` / `key_ref`。
+   - **不接受 `encrypted_key`**：凭证请在外部密钥管理系统加密，只提交引用名 `key_ref`。
+   - 商户主体名称由服务端按平台绑定租户反查，不接受自行声明（防冒绑）。
+2. 管理员在总后台「第三方接入 → 商户号绑定审批」人工核验主体一致性后通过/驳回。
+3. 通过后写 `wechat_mch_transfer_config` 并**强制 `dry_run=1`**（演练）；真实出金需全局 `XIAOYI_PAYOUT_REAL=true` 且该品牌 `dry_run=0`，由管理员单独打开（见 A.6）。
+
+### C.4 对账
+
+`GET /api/v1/platforms/{code}/payouts` 返回本平台绑定品牌的 `payout_obligations` 各状态与 `payout_orders` 各状态的计数/金额（整数分）。品牌由服务端反查，不接受传参跨租户查询。

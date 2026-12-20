@@ -34,6 +34,14 @@ router.use((req, res, next) => {
   if (req.path === '/payments/callback') {
     return next();
   }
+  // T1.1/T6 红线：/v1 全部交给 v1.js 自己的租户策略处理。
+  // 该层若按 x-tenant-code 预置租户连接，调用方就能用请求头覆盖
+  // apiKeyAuth 由 API Key 绑定的 owner_tenant_id 身份（A key + B 头越权），
+  // 且 T6 派单方自助端点只带 X-Api-Key 会被误判 400。
+  // v1.js 内已有豁免白名单 + 其余显式 tenantMiddleware，不重复判定。
+  if (req.path.startsWith('/v1/')) {
+    return next();
+  }
   tenantMiddleware(req, res, next);
 });
 

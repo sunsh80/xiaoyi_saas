@@ -15,6 +15,8 @@ ENTRIES=(
   "${XIAOYI_ENV}|XIAOYI_PLATFORM_ENCRYPTION_KEY|小蚁第三方平台凭据 enc:v2 加解密主密钥"
   "${XIAOYI_ENV}|XIAOYI_WEBHOOK_SIGN_V2|小蚁发送端切 v2 签名开关"
   "${SAAS_ENV}|XIAOYI_WEBHOOK_REQUIRE_V2|SaaS 接收端撤旧（拒 legacy）开关"
+  "${SAAS_ENV}|WEBHOOK_CONFIG_ENCRYPT_WRITE|SaaS webhook 配置写侧加密开关（灰度第④步）"
+  "${SAAS_ENV}|TMS_CREDENTIAL_ENCRYPTION_KEY|SaaS configEncryption 回落密钥（enc:v2 解密依赖）"
 )
 
 MISS=0
@@ -45,4 +47,4 @@ if [[ "${MISS}" -ne 0 ]]; then
   echo "FAIL 存在缺失键，请补齐并纳入运维配置备份" >&2
   exit 1
 fi
-echo "OK 3 个新增键全部在清单内"
+echo "OK ${#ENTRIES[@]} 个配置键全部在清单内"

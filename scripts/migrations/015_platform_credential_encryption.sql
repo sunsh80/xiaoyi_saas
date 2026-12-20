@@ -17,6 +17,7 @@
 --
 -- 幂等：information_schema 判定 + PREPARE/EXECUTE/DEALLOCATE，可重复执行。
 -- 显式 COLLATE 跟随库默认（014 教训：MySQL 8 不写 COLLATE 会取 0900_ai_ci）。
+-- 注意：CHARACTER SET / COLLATE 必须紧跟列类型，不能放在 COMMENT 之后（MySQL 8 语法）。
 -- 执行：mysql -u <user> -p <db> < scripts/migrations/015_platform_credential_encryption.sql
 -- ============================================================
 
@@ -30,7 +31,7 @@ SET @sql = (SELECT IF(
    WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'third_party_platforms'
      AND COLUMN_NAME = 'api_key'
      AND (CHARACTER_MAXIMUM_LENGTH < 255 OR COLLATION_NAME <> @target_collation)) > 0,
-  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_key VARCHAR(255) NOT NULL COMMENT ''API Key; enc:v2 密文或历史明文; 鉴权改走 api_key_hash'' CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation),
+  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_key VARCHAR(255) CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' NOT NULL COMMENT ''API Key; enc:v2 密文或历史明文; 鉴权改走 api_key_hash'''),
   'SELECT 1'
 ));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
@@ -40,7 +41,7 @@ SET @sql = (SELECT IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
    WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'third_party_platforms'
      AND COLUMN_NAME = 'api_key_hash') = 0,
-  CONCAT('ALTER TABLE third_party_platforms ADD COLUMN api_key_hash VARCHAR(64) DEFAULT NULL COMMENT ''SHA-256(明文 API Key); 鉴权查找用; 不可逆'' CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' AFTER api_key'),
+  CONCAT('ALTER TABLE third_party_platforms ADD COLUMN api_key_hash VARCHAR(64) CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' DEFAULT NULL COMMENT ''SHA-256(明文 API Key); 鉴权查找用; 不可逆'' AFTER api_key'),
   'SELECT 1'
 ));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
@@ -50,7 +51,7 @@ SET @sql = (SELECT IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
    WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'third_party_platforms'
      AND COLUMN_NAME = 'api_key_prefix') = 0,
-  CONCAT('ALTER TABLE third_party_platforms ADD COLUMN api_key_prefix VARCHAR(24) DEFAULT NULL COMMENT ''明文 API Key 前 20 位; 仅用于展示'' CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' AFTER api_key_hash'),
+  CONCAT('ALTER TABLE third_party_platforms ADD COLUMN api_key_prefix VARCHAR(24) CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' DEFAULT NULL COMMENT ''明文 API Key 前 20 位; 仅用于展示'' AFTER api_key_hash'),
   'SELECT 1'
 ));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
@@ -70,7 +71,7 @@ SET @sql = (SELECT IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
    WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'third_party_platforms'
      AND COLUMN_NAME = 'api_secret' AND COLLATION_NAME <> @target_collation) > 0,
-  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_secret VARCHAR(255) NOT NULL COMMENT ''API Secret; enc:v2 密文或历史明文; 运行时解密'' CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation),
+  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_secret VARCHAR(255) CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' NOT NULL COMMENT ''API Secret; enc:v2 密文或历史明文; 运行时解密'''),
   'SELECT 1'
 ));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
@@ -79,7 +80,7 @@ SET @sql = (SELECT IF(
   (SELECT COUNT(*) FROM information_schema.COLUMNS
    WHERE TABLE_SCHEMA = @db_name AND TABLE_NAME = 'third_party_platforms'
      AND COLUMN_NAME = 'api_secret_next' AND COLLATION_NAME <> @target_collation) > 0,
-  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_secret_next VARCHAR(255) DEFAULT NULL COMMENT ''密钥轮换新 secret; 可存 enc:v2 密文'' CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation),
+  CONCAT('ALTER TABLE third_party_platforms MODIFY COLUMN api_secret_next VARCHAR(255) CHARACTER SET ', @target_charset, ' COLLATE ', @target_collation, ' DEFAULT NULL COMMENT ''密钥轮换新 secret; 可存 enc:v2 密文'''),
   'SELECT 1'
 ));
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;

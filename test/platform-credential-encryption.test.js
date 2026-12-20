@@ -246,6 +246,16 @@ test('静态：模型双读、迁移幂等、回填默认 dry-run 且不打印�
   assert.match(migration, /VARCHAR\(255\)/);
   assert.match(migration, /uk_api_key_hash/);
   assert.match(migration, /COLLATE/);
+  // 生产回归（2026-12-20）：MySQL 8 要求 CHARACTER SET / COLLATE 紧跟列类型，
+  // 放在 COMMENT 之后会报 ERROR 1064，015 首次上线即被真实执行抓到。
+  const alterLines = migration.split('\n').filter(l => l.includes("CONCAT('ALTER TABLE"));
+  assert.ok(alterLines.length >= 5, '015 至少 5 条 ALTER（扩列/加列/加列/对齐/对齐）');
+  for (const line of alterLines) {
+    assert.match(line, /VARCHAR\(\d+\) CHARACTER SET ', @target_charset, ' COLLATE '/,
+      `ALTER 的字符集必须紧跟类型: ${line.trim()}`);
+    assert.doesNotMatch(line, /COMMENT[^\n]*CHARACTER SET/,
+      `COMMENT 之后不得再出现 CHARACTER SET: ${line.trim()}`);
+  }
   const backfill = fs.readFileSync(path.join(root, 'scripts/backfill-platform-credentials.js'), 'utf8');
   assert.match(backfill, /process\.argv\.includes\('--apply'\)/);
   assert.match(backfill, /isEncryptionEnabled/);

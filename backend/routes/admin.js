@@ -13,6 +13,11 @@ const { requireAdmin } = require('../utils/adminRole');
 // 一旦加校验会把现网后台全部打成 401；现已接 /api/auth/admin/login 真实签发 JWT。
 // utils/adminRole.js 是唯一角色白名单来源，新增 Controller 内的显式校验保持幂等。
 router.use((req, res, next) => {
+  // 本 router 挂在 app.use('/api', adminRoutes)，会先于 app.use('/api/v1', v1Routes)
+  // 收到 /api/v1/* 请求。v1 是第三方 API Key 体系（apiKeyAuth），不走管理端 JWT，
+  // 若被 requireAdmin 全局拦下会全部 401「未登录或会话无效」→ 派单/自助/回调断链。
+  // 与 api.js 的 /v1/ 豁免口径保持一致。
+  if (req.path.startsWith('/v1/')) return next();
   if (!requireAdmin(req, res)) return;
   next();
 });

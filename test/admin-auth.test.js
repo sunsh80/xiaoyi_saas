@@ -236,6 +236,19 @@ test('行为：worker 角色 JWT 返回 403，admin 角色放行守卫', async (
   });
 });
 
+test('行为：admin.js 全局守卫不拦 /api/v1/*（第三方 API Key 体系，防派单/回调断链）', async () => {
+  reset();
+  await withApp(adminRoutes, async (base) => {
+    // adminRoutes 挂在 /api 且先于 /api/v1 路由，若不豁免会 401「未登录或会话无效」
+    const res = await fetch(`${base}/api/v1/platforms/saas`, {
+      headers: { 'X-Api-Key': 'probe' },
+    });
+    assert.notEqual(res.status, 401, '/v1 必须由 apiKeyAuth 处理，不得被管理端 JWT 守卫拦下');
+    const routes = fs.readFileSync(path.join(root, 'backend/routes/admin.js'), 'utf8');
+    assert.match(routes, /req\.path\.startsWith\('\/v1\/'\)/);
+  });
+});
+
 // ---------------- 前端静态断言 ----------------
 
 test('静态：login.html 去掉 mock token 并接真实登录接口', () => {
